@@ -19,6 +19,8 @@ pub enum VaultStorageError {
     TooLarge,
     InvalidFileType,
     InvalidEnvelope,
+    PublishedButNotDurable(io::Error),
+    CommitOutcomeUncertain(io::Error),
 }
 
 impl std::fmt::Display for VaultStorageError {
@@ -28,6 +30,12 @@ impl std::fmt::Display for VaultStorageError {
             Self::TooLarge => f.write_str("Vault file exceeds the supported size limit."),
             Self::InvalidFileType => f.write_str("Vault path must refer to a regular file."),
             Self::InvalidEnvelope => f.write_str("Vault envelope is malformed."),
+            Self::PublishedButNotDurable(_) => {
+                f.write_str("Vault was published, but directory durability could not be confirmed.")
+            }
+            Self::CommitOutcomeUncertain(_) => {
+                f.write_str("Vault save failed; inspect the destination before retrying because publication may have completed.")
+            }
         }
     }
 }
@@ -35,7 +43,9 @@ impl std::fmt::Display for VaultStorageError {
 impl std::error::Error for VaultStorageError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
+            Self::Io(error)
+            | Self::PublishedButNotDurable(error)
+            | Self::CommitOutcomeUncertain(error) => Some(error),
             _ => None,
         }
     }
@@ -69,7 +79,13 @@ pub fn save_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), Vaul
         atomic.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     atomic.write_all(envelope)?;
-    atomic.commit()?;
+    // On Unix, the atomic writer renames the staged file and then syncs the parent
+    // directory. If that final sync fails, commit returns an error after publication.
+    // The crate does not expose which stage failed, so callers must treat the outcome
+    // as uncertain and inspect the destination before retrying.
+    atomic
+        .commit()
+        .map_err(VaultStorageError::CommitOutcomeUncertain)?;
     Ok(())
 }
 
@@ -102,7 +118,7 @@ pub fn create_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), Va
     }
 
     #[cfg(unix)]
-    sync_parent_directory(path)?;
+    sync_parent_directory(path).map_err(VaultStorageError::PublishedButNotDurable)?;
     Ok(())
 }
 
@@ -181,10 +197,11 @@ fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     target_os = "macos",
     windows
 )))]
-fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
-    // A hard link is an atomic no-replace publication primitive where supported.
-    fs::hard_link(source, destination)?;
-    fs::remove_file(source)
+fn rename_noreplace(_source: &Path, _destination: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "atomic no-replace publication is not supported on this platform",
+    ))
 }
 
 fn create_staging_file(path: &Path) -> Result<(PathBuf, fs::File), VaultStorageError> {
@@ -378,6 +395,21 @@ mod tests {
         let envelope = encrypted_fixture();
         save_envelope(&path, &envelope).expect("save");
         assert_eq!(load_envelope(&path).expect("load"), envelope);
+        assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 1);
+    }
+
+    #[test]
+    fn save_replaces_existing_vault_with_a_complete_envelope() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.nqpw");
+        let original = encrypted_fixture();
+        let replacement = encrypted_fixture();
+        save_envelope(&path, &original).expect("initial save");
+        save_envelope(&path, &replacement).expect("atomic replacement");
+        assert_eq!(
+            load_envelope(&path).expect("replacement is complete"),
+            replacement
+        );
         assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 1);
     }
 

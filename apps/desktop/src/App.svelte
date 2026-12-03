@@ -23,6 +23,9 @@
   let confirmMasterPassword = "";
   let newMasterPassword = "";
   let confirmNewMasterPassword = "";
+  let autoLockMinutes = 5;
+  let autoLockMessage = "";
+  let lastActivityPing = 0;
 
   const navigation: { id: Page; icon: string; label: string }[] = [
     { id: "overview", icon: "◫", label: "Overview" },
@@ -78,6 +81,16 @@
       vaultMessageError = true;
     } finally {
       vaultLoading = false;
+    }
+  }
+
+  async function updateAutomaticLock(): Promise<void> {
+    try {
+      await invoke("vault_set_idle_timeout", { seconds: autoLockMinutes * 60 });
+      localStorage.setItem("nexus-q-password-auto-lock", String(autoLockMinutes));
+      autoLockMessage = `The vault will lock after ${autoLockMinutes} minutes without activity.`;
+    } catch {
+      autoLockMessage = "The automatic-lock interval could not be updated.";
     }
   }
 
@@ -186,7 +199,41 @@
 
   onMount(() => {
     applyTheme(localStorage.getItem("nexus-q-password-theme") === "dark");
+    const savedInterval = Number(localStorage.getItem("nexus-q-password-auto-lock") ?? "5");
+    autoLockMinutes = [1, 5, 10, 15, 30].includes(savedInterval) ? savedInterval : 5;
+    void invoke("vault_set_idle_timeout", { seconds: autoLockMinutes * 60 });
     void refreshVaultStatus();
+
+    const reportActivity = (): void => {
+      const now = Date.now();
+      if (now - lastActivityPing < 15000) return;
+      lastActivityPing = now;
+      void invoke("vault_touch").catch(() => undefined);
+    };
+    const activityEvents = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+    activityEvents.forEach((event) => window.addEventListener(event, reportActivity, { passive: true }));
+    const statusTimer = window.setInterval(async () => {
+      try {
+        const unlocked = await invoke<boolean>("vault_is_unlocked");
+        if (vaultUnlocked !== unlocked) {
+          vaultUnlocked = unlocked;
+          if (!unlocked) {
+            masterPassword = "";
+            confirmMasterPassword = "";
+            newMasterPassword = "";
+            confirmNewMasterPassword = "";
+            vaultMessage = "Vault locked automatically after inactivity.";
+            vaultMessageError = false;
+          }
+        }
+      } catch {
+        // Keep the last known status; the next poll can recover transient IPC errors.
+      }
+    }, 2000);
+    return () => {
+      activityEvents.forEach((event) => window.removeEventListener(event, reportActivity));
+      window.clearInterval(statusTimer);
+    };
   });
 </script>
 
@@ -329,7 +376,9 @@
       <section class="content">
         <div class="hero-card"><p class="eyebrow">PREFERENCES</p><h2>Settings</h2><p class="muted">Application preferences and security controls will be available here.</p></div>
         <div class="setting-line"><div><b>Appearance</b><p class="muted">Choose the application theme.</p></div><button class="secondary-action" onclick={() => applyTheme(!dark)}>{dark ? "Dark" : "Light"}</button></div>
-        <div class="setting-line"><div><b>Automatic lock</b><p class="muted">Lock the vault after a period of inactivity.</p></div><span class="muted">Not configured</span></div>
+        <div class="setting-line"><div><b>Automatic lock</b><p class="muted">Lock the vault after this period without keyboard, pointer, touch, or scroll activity.</p></div><select class="secondary-action" bind:value={autoLockMinutes} onchange={updateAutomaticLock} aria-label="Automatic lock interval"><option value={1}>1 minute</option><option value={5}>5 minutes</option><option value={10}>10 minutes</option><option value={15}>15 minutes</option><option value={30}>30 minutes</option></select></div>
+        {#if autoLockMessage}<p class="settings-note" aria-live="polite">{autoLockMessage}</p>{/if}
+        <p class="settings-note">Automatic locking is enforced by the Rust backend, including while the application is idle. The selected interval is stored as a local application preference.</p>
         <p class="settings-version">NEXUS-Q Password · 0.1.0 · Independent local-first application</p>
       </section>
     {/if}

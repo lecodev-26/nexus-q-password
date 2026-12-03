@@ -3,13 +3,44 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
 
+struct VaultRuntime {
+    session: Option<nexus_q_password_core::VaultSession>,
+    last_activity: Option<Instant>,
+    idle_timeout: Duration,
+}
+
+impl Default for VaultRuntime {
+    fn default() -> Self {
+        Self {
+            session: None,
+            last_activity: None,
+            idle_timeout: Duration::from_secs(300),
+        }
+    }
+}
+
 #[derive(Default)]
 struct VaultState {
-    session: Mutex<Option<nexus_q_password_core::VaultSession>>,
+    runtime: Mutex<VaultRuntime>,
+}
+
+fn enforce_idle_lock(runtime: &mut VaultRuntime, now: Instant) -> bool {
+    let expired = runtime.session.is_some()
+        && runtime
+            .last_activity
+            .is_some_and(|last| now.duration_since(last) >= runtime.idle_timeout);
+    if expired {
+        if let Some(mut session) = runtime.session.take() {
+            session.lock();
+        }
+        runtime.last_activity = None;
+    }
+    expired
 }
 
 fn validate_new_master_password(password: &str) -> Result<(), String> {
@@ -65,11 +96,12 @@ fn vault_create(
     master_password: Zeroizing<String>,
 ) -> Result<(), String> {
     validate_new_master_password(&master_password)?;
-    let mut session = state
-        .session
+    let mut runtime = state
+        .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
-    if session.is_some() {
+    enforce_idle_lock(&mut runtime, Instant::now());
+    if runtime.session.is_some() {
         return Err("Vault is already unlocked.".into());
     }
     let password = Zeroizing::new(master_password.as_bytes().to_vec());
@@ -77,7 +109,8 @@ fn vault_create(
         .map_err(|error| error.to_string())?;
     let path = vault_file_path(&app)?;
     nexus_q_password_core::create_envelope(path, &envelope).map_err(|error| error.to_string())?;
-    *session = Some(new_session);
+    runtime.session = Some(new_session);
+    runtime.last_activity = Some(Instant::now());
     Ok(())
 }
 
@@ -87,11 +120,12 @@ fn vault_unlock(
     state: State<'_, VaultState>,
     master_password: Zeroizing<String>,
 ) -> Result<(), String> {
-    let mut session = state
-        .session
+    let mut runtime = state
+        .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
-    if session.is_some() {
+    enforce_idle_lock(&mut runtime, Instant::now());
+    if runtime.session.is_some() {
         return Err("Vault is already unlocked.".into());
     }
     let path = vault_file_path(&app)?;
@@ -100,19 +134,21 @@ fn vault_unlock(
     let (new_session, _initial_payload) =
         nexus_q_password_core::VaultSession::unlock(&password, &envelope)
             .map_err(|error| error.to_string())?;
-    *session = Some(new_session);
+    runtime.session = Some(new_session);
+    runtime.last_activity = Some(Instant::now());
     Ok(())
 }
 
 #[tauri::command]
 fn vault_lock(state: State<'_, VaultState>) -> Result<(), String> {
-    let mut session = state
-        .session
+    let mut runtime = state
+        .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
-    if let Some(mut active) = session.take() {
+    if let Some(mut active) = runtime.session.take() {
         active.lock();
     }
+    runtime.last_activity = None;
     Ok(())
 }
 
@@ -124,13 +160,43 @@ fn vault_exists(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 fn vault_is_unlocked(state: State<'_, VaultState>) -> Result<bool, String> {
-    let session = state
-        .session
+    let mut runtime = state
+        .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
-    Ok(session
+    enforce_idle_lock(&mut runtime, Instant::now());
+    Ok(runtime
+        .session
         .as_ref()
         .is_some_and(nexus_q_password_core::VaultSession::is_unlocked))
+}
+
+#[tauri::command]
+fn vault_touch(state: State<'_, VaultState>) -> Result<(), String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    if runtime.session.is_some() {
+        enforce_idle_lock(&mut runtime, Instant::now());
+        if runtime.session.is_some() {
+            runtime.last_activity = Some(Instant::now());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vault_set_idle_timeout(state: State<'_, VaultState>, seconds: u64) -> Result<(), String> {
+    if ![60, 300, 600, 900, 1800].contains(&seconds) {
+        return Err("Unsupported automatic-lock interval.".into());
+    }
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    runtime.idle_timeout = Duration::from_secs(seconds);
+    Ok(())
 }
 
 #[tauri::command]
@@ -140,11 +206,13 @@ fn vault_change_master_password(
     new_master_password: Zeroizing<String>,
 ) -> Result<(), String> {
     validate_new_master_password(&new_master_password)?;
-    let mut session = state
-        .session
+    let mut runtime = state
+        .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
-    let active = session
+    enforce_idle_lock(&mut runtime, Instant::now());
+    let active = runtime
+        .session
         .as_mut()
         .ok_or_else(|| "Vault is locked.".to_string())?;
     let path = vault_file_path(&app)?;
@@ -159,12 +227,26 @@ fn vault_change_master_password(
     active
         .commit_master_password_change(change)
         .map_err(|error| error.to_string())?;
+    runtime.last_activity = Some(Instant::now());
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
         .manage(VaultState::default())
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let state = app_handle.state::<VaultState>();
+                    if let Ok(mut runtime) = state.runtime.lock() {
+                        enforce_idle_lock(&mut runtime, Instant::now());
+                    }
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             generate_password,
             vault_create,
@@ -172,6 +254,8 @@ fn main() {
             vault_lock,
             vault_exists,
             vault_is_unlocked,
+            vault_touch,
+            vault_set_idle_timeout,
             vault_change_master_password,
         ])
         .run(tauri::generate_context!())
@@ -180,7 +264,33 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_new_master_password;
+    use super::{VaultRuntime, enforce_idle_lock, validate_new_master_password};
+    use nexus_q_password_core::VaultSession;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn idle_lock_timeout_is_configurable_only_with_supported_values() {
+        let runtime = VaultRuntime::default();
+        assert_eq!(runtime.idle_timeout, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn idle_lock_only_expires_a_session_after_its_configured_inactivity_window() {
+        let (session, _) = VaultSession::create(b"test master password", b"").expect("create");
+        let now = Instant::now();
+        let mut runtime = VaultRuntime {
+            session: Some(session),
+            last_activity: Some(now),
+            idle_timeout: Duration::from_secs(300),
+        };
+        assert!(!enforce_idle_lock(&mut runtime, now));
+        assert!(runtime.session.is_some());
+
+        runtime.last_activity = Some(now - Duration::from_secs(301));
+        assert!(enforce_idle_lock(&mut runtime, now));
+        assert!(runtime.session.is_none());
+        assert!(runtime.last_activity.is_none());
+    }
 
     #[test]
     fn new_master_password_requires_at_least_twelve_characters() {

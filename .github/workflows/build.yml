@@ -1,6 +1,7 @@
 name: NEXUS-Q Password CI
 
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -66,9 +67,46 @@ jobs:
       - name: Run Password Core tests
         run: cargo test --locked --manifest-path crates/password-core/Cargo.toml
 
+  core-platform-tests:
+    name: Password Core tests · ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            os: ubuntu-24.04
+          - platform: Windows x86_64
+            os: windows-latest
+          - platform: macOS
+            os: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/password-core -> target
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path crates/password-core/Cargo.toml -- --check
+
+      - name: Run Password Core tests on native platform
+        run: cargo test --locked --manifest-path crates/password-core/Cargo.toml
+
+      - name: Run Password Core Clippy on native platform
+        run: cargo clippy --locked --manifest-path crates/password-core/Cargo.toml --all-targets -- -D warnings
+
   desktop-build:
     name: Build desktop · ${{ matrix.platform }}
-    needs: validate
+    needs: [validate, core-platform-tests]
     timeout-minutes: 45
     strategy:
       fail-fast: false

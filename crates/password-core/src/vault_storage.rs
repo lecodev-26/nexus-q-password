@@ -3,9 +3,10 @@
 //! This layer never serializes or writes plaintext. Callers must pass the complete
 //! ciphertext envelope returned by `seal_payload`.
 
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use atomic_write_file::AtomicWriteFile;
 
@@ -72,25 +73,173 @@ pub fn save_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), Vaul
     Ok(())
 }
 
-/// Create a new encrypted vault without ever replacing an existing path.
-/// The file is created exclusively with owner-only permissions on Unix.
+/// Create a new encrypted vault atomically without replacing an existing path.
+///
+/// The complete envelope is written and synced to an exclusive temporary file in the
+/// destination directory. A platform no-replace rename publishes that complete file
+/// atomically. Platforms without a supported no-replace primitive fail closed.
 pub fn create_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), VaultStorageError> {
     validate_envelope_shape(envelope)?;
     let path = path.as_ref();
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    if let Err(error) = file.write_all(envelope).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(path);
+    let (temporary_path, mut file) = create_staging_file(path)?;
+
+    let write_result = file.write_all(envelope).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temporary_path);
         return Err(VaultStorageError::Io(error));
     }
+
+    if let Err(error) = rename_noreplace(&temporary_path, path) {
+        let _ = fs::remove_file(&temporary_path);
+        if error.kind() == io::ErrorKind::AlreadyExists
+            && let Ok(metadata) = fs::symlink_metadata(path)
+            && (metadata.file_type().is_symlink() || !metadata.is_file())
+        {
+            return Err(VaultStorageError::InvalidFileType);
+        }
+        return Err(VaultStorageError::Io(error));
+    }
+
+    #[cfg(unix)]
+    sync_parent_directory(path)?;
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let source = std::ffi::CString::new(source.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let destination = std::ffi::CString::new(destination.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: both paths are valid NUL-terminated C strings for the duration of the call.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            source.as_ptr(),
+            libc::AT_FDCWD,
+            destination.as_ptr(),
+            libc::RENAME_NOREPLACE as _,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let source = std::ffi::CString::new(source.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let destination = std::ffi::CString::new(destination.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: both paths are valid NUL-terminated C strings for the duration of the call.
+    let result =
+        unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
+    }
+
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let destination: Vec<u16> = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: both buffers are NUL-terminated and remain alive for the duration of the call.
+    let result = unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0) };
+    if result != 0 {
+        Ok(())
+    } else {
+        let error = io::Error::last_os_error();
+        if matches!(error.raw_os_error(), Some(80 | 183)) {
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, error))
+        } else {
+            Err(error)
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
+fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    // A hard link is an atomic no-replace publication primitive where supported.
+    fs::hard_link(source, destination)?;
+    fs::remove_file(source)
+}
+
+fn create_staging_file(path: &Path) -> Result<(PathBuf, fs::File), VaultStorageError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| VaultStorageError::Io(io::Error::from(io::ErrorKind::InvalidInput)))?;
+
+    for _ in 0..16 {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| {
+            VaultStorageError::Io(io::Error::other("secure temporary-name generation failed"))
+        })?;
+        let mut suffix = String::with_capacity(random.len() * 2);
+        for byte in random {
+            use std::fmt::Write as _;
+            write!(&mut suffix, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        let mut temporary_name = OsString::from(".");
+        temporary_name.push(name);
+        temporary_name.push(".");
+        temporary_name.push(suffix);
+        temporary_name.push(".tmp");
+        let temporary_path = parent.join(temporary_name);
+
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_CLOEXEC);
+        }
+        match options.open(&temporary_path) {
+            Ok(file) => return Ok((temporary_path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(VaultStorageError::Io(error)),
+        }
+    }
+
+    Err(VaultStorageError::Io(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique vault staging file",
+    )))
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::File::open(parent)?.sync_all()
 }
 
 /// Read an encrypted envelope without following a symbolic link and with a hard size bound.
@@ -154,6 +303,7 @@ mod tests {
     use super::*;
     use crate::seal_payload;
     use std::fs::File;
+    use std::sync::{Arc, Barrier};
 
     fn encrypted_fixture() -> Vec<u8> {
         seal_payload(b"test master password", b"encrypted vault fixture").expect("seal fixture")
@@ -168,6 +318,44 @@ mod tests {
         create_envelope(&path, &original).expect("create");
         assert!(create_envelope(&path, &replacement).is_err());
         assert_eq!(load_envelope(&path).expect("original remains"), original);
+        assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 1);
+    }
+
+    #[test]
+    fn concurrent_creates_publish_exactly_one_complete_envelope() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.nqpw");
+        let first = encrypted_fixture();
+        let second = encrypted_fixture();
+        let barrier = Arc::new(Barrier::new(3));
+
+        let handles = [first.clone(), second.clone()].map(|envelope| {
+            let path = path.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                create_envelope(path, &envelope)
+            })
+        });
+        barrier.wait();
+        let results = handles.map(|handle| handle.join().expect("create thread"));
+
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        let stored = load_envelope(&path).expect("complete published envelope");
+        assert!(stored == first || stored == second);
+        assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 1);
+    }
+
+    #[test]
+    fn invalid_create_does_not_publish_a_destination() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.nqpw");
+        assert!(matches!(
+            create_envelope(&path, b"not an envelope"),
+            Err(VaultStorageError::InvalidEnvelope)
+        ));
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 0);
     }
 
     #[cfg(unix)]
@@ -216,6 +404,10 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).expect("symlink");
         assert!(matches!(
             save_envelope(&link, &encrypted_fixture()),
+            Err(VaultStorageError::InvalidFileType)
+        ));
+        assert!(matches!(
+            create_envelope(&link, &encrypted_fixture()),
             Err(VaultStorageError::InvalidFileType)
         ));
         assert!(load_envelope(&link).is_err());

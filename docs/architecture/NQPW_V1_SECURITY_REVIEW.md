@@ -35,6 +35,17 @@ No additional correctness defect was identified in this internal review. This is
 - Desktop build matrix succeeds for supported Linux, Windows, and macOS targets.
 - The repository owner confirms the PR workflow result; this review does not inspect or monitor CI runs.
 
+## Windows application-data directory assessment
+
+The desktop integration resolves the vault path from Tauri's `app_data_dir`, creates that directory with `create_dir_all`, and applies mode `0700` on Unix. The current Windows path does not set or inspect a DACL; a newly created directory therefore relies on the ACL inherited from its parent. The code does not currently prove that the effective ACL excludes other local users or broad principals on every supported Windows installation. This is a concrete verification gap, not evidence that the default Windows profile ACL is necessarily unsafe.
+
+The Windows storage path has two separate properties that must not be conflated:
+
+- **Access control:** staged vault files inherit the destination directory's ACL. Replacing a vault can replace file-specific ACLs, so the containing application directory must enforce the intended access policy. The actual `app_data_dir` ACL has not yet been inspected on a Windows installation.
+- **Crash durability:** the `atomic-write-file` 0.3.1 generic implementation syncs the staged file and then calls `std::fs::rename`; it does not request `MOVEFILE_WRITE_THROUGH` or sync the containing directory on Windows. The implementation therefore does not claim that a successful rename is durable across sudden power loss.
+
+The PR's Windows CI job runs the core tests and Clippy, and the desktop matrix builds the Windows target. Those checks establish native compilation/test coverage, but they do not inspect the installed application's effective DACL or characterize power-loss behavior.
+
 ## Remaining security gate
 
-Do not enable real credential storage or describe NQPW v1 as independently audited until Windows ACL behavior has been verified for the actual application data directory, Windows durability expectations are explicitly accepted, and an independent security reviewer has examined the implementation and threat model.
+Do not enable real credential storage or describe NQPW v1 as independently audited until the effective ACL of the actual Tauri application data directory has been verified on supported Windows installations, the Windows power-loss durability limitation has an explicit product decision, and an independent security reviewer has examined the implementation and threat model. Logical vault-document/schema validation remains the responsibility of the consuming layer and must be completed before credential records are enabled.

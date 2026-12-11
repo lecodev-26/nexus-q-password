@@ -383,26 +383,109 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new(label: &str) -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos();
+            let path =
+                std::env::temp_dir().join(format!("nqpw-{label}-{}-{unique}", std::process::id()));
+            std::fs::create_dir(&path).expect("create isolated test directory");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn vault_directory_has_only_user_system_and_administrators_access() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("nqpw-acl-{}-{unique}", std::process::id()));
-        let result = secure_vault_directory(&directory);
-        result.expect("create and verify protected vault directory");
-        std::fs::write(directory.join("vault.nqpw"), b"test ciphertext")
-            .expect("create pre-existing vault file");
-        secure_vault_directory(&directory).expect("apply and verify existing vault-file ACL");
+    fn windows_vault_storage_preserves_restricted_acl_across_create_and_replace() {
+        let root = TestDirectory::new("acl-storage");
+        let directory = root.path().join("vault-data");
+        secure_vault_directory(&directory).expect("create protected vault directory");
 
-        let staged_file = directory.join("atomic-staging-test.tmp");
-        std::fs::write(&staged_file, b"staged ciphertext").expect("create inherited staging file");
         let user_sid = current_user_sid_string().expect("read current user SID");
-        verify_vault_dacl(&staged_file, &user_sid, INHERITED_ACE, false)
-            .expect("new staging file inherits the restricted directory DACL");
+        verify_vault_dacl(
+            &directory,
+            &user_sid,
+            OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+            true,
+        )
+        .expect("new vault directory has exactly the protected user/SYSTEM/Administrators DACL");
 
-        std::fs::remove_dir_all(&directory).expect("remove ACL test directory");
+        let path = directory.join("vault.nqpw");
+        let first = nexus_q_password_core::seal_payload(
+            b"test master password",
+            b"initial encrypted vault payload",
+        )
+        .expect("seal initial fixture");
+        nexus_q_password_core::create_envelope(&path, &first)
+            .expect("publish initial vault with Windows no-replace write-through");
+        verify_vault_dacl(&path, &user_sid, INHERITED_ACE, false)
+            .expect("initial vault inherits the restricted directory DACL");
+
+        let replacement = nexus_q_password_core::seal_payload(
+            b"test master password",
+            b"replacement encrypted vault payload",
+        )
+        .expect("seal replacement fixture");
+        nexus_q_password_core::save_envelope(&path, &replacement)
+            .expect("replace vault with Windows write-through publication");
+        assert_eq!(
+            nexus_q_password_core::load_envelope(&path).expect("read replaced vault"),
+            replacement
+        );
+        verify_vault_dacl(&path, &user_sid, INHERITED_ACE, false)
+            .expect("replacement staging file inherits the restricted directory DACL");
+        assert_eq!(
+            std::fs::read_dir(&directory)
+                .expect("list vault directory")
+                .count(),
+            1,
+            "successful replacement must not leave a staging file behind"
+        );
+
+        secure_vault_directory(&directory)
+            .expect("re-validate directory and harden an existing vault file");
+        verify_vault_dacl(&path, &user_sid, 0, true)
+            .expect("existing vault file receives its own protected DACL");
+    }
+
+    #[test]
+    fn vault_directory_rejects_a_regular_file_path() {
+        let root = TestDirectory::new("acl-invalid-directory");
+        let path = root.path().join("not-a-directory");
+        std::fs::write(&path, b"not a directory").expect("create regular file");
+        assert!(
+            secure_vault_directory(&path).is_err(),
+            "a regular file must not be accepted as the vault directory"
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("preserve original file"),
+            b"not a directory"
+        );
+    }
+
+    #[test]
+    fn vault_path_rejects_a_directory_instead_of_a_regular_file() {
+        let root = TestDirectory::new("acl-invalid-vault");
+        let directory = root.path().join("vault-data");
+        secure_vault_directory(&directory).expect("create protected vault directory");
+        std::fs::create_dir(directory.join("vault.nqpw")).expect("create invalid vault directory");
+
+        assert!(
+            secure_vault_directory(&directory).is_err(),
+            "a directory at the vault filename must fail closed"
+        );
     }
 }

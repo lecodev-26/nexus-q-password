@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
 
+#[cfg(windows)]
+mod windows_acl;
+
 struct VaultRuntime {
     session: Option<nexus_q_password_core::VaultSession>,
     last_activity: Option<Instant>,
@@ -56,6 +59,7 @@ fn vault_file_path(app: &AppHandle) -> Result<PathBuf, String> {
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
+    #[cfg(not(windows))]
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     #[cfg(unix)]
     {
@@ -63,6 +67,9 @@ fn vault_file_path(app: &AppHandle) -> Result<PathBuf, String> {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
             .map_err(|error| error.to_string())?;
     }
+    #[cfg(windows)]
+    windows_acl::secure_vault_directory(&directory).map_err(|error| error.to_string())?;
+
     Ok(directory.join("vault.nqpw"))
 }
 

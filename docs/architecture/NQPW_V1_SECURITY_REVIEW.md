@@ -23,7 +23,7 @@
 | Initial vault creation previously wrote directly to the destination | Fixed in the preceding persistence commit: exclusive same-directory staging, file sync, and atomic no-replace publication |
 | A directory sync can fail after a successful initial-create rename | Addressed with `PublishedButNotDurable`; callers are told the complete destination already exists and must not blindly retry |
 | Atomic replacement can return an error after the rename if the final Unix directory sync fails | Addressed conservatively with `CommitOutcomeUncertain`; callers must inspect/reopen the destination before retrying |
-| Windows replacement does not preserve file-specific ACLs and does not sync the parent directory | Documented limitation; security depends on a private per-user parent directory. ACL verification and power-loss characterization remain release gates |
+| Windows replacement does not preserve file-specific ACLs and does not sync the parent directory | The desktop integration now applies and verifies a protected per-user DACL on the application-data directory and existing vault file; new staged files inherit the directory policy. Power-loss characterization remains an explicit product/release decision |
 | Windows/macOS native behavior had not been exercised in the development environment | Added PR CI matrix to run Password Core tests and Clippy natively on Linux, Windows, and macOS; merge is gated on successful results supplied by the repository owner |
 
 No additional correctness defect was identified in this internal review. This is not a formal proof, penetration test, or independent third-party cryptographic audit.
@@ -32,20 +32,21 @@ No additional correctness defect was identified in this internal review. This is
 
 - All Password Core tests pass on Linux, Windows, and macOS in the PR workflow.
 - Native platform Clippy and formatting checks pass.
+- The Windows vault-directory ACL runtime test passes on a native Windows runner.
 - Desktop build matrix succeeds for supported Linux, Windows, and macOS targets.
 - The repository owner confirms the PR workflow result; this review does not inspect or monitor CI runs.
 
 ## Windows application-data directory assessment
 
-The desktop integration resolves the vault path from Tauri's `app_data_dir`, creates that directory with `create_dir_all`, and applies mode `0700` on Unix. The current Windows path does not set or inspect a DACL; a newly created directory therefore relies on the ACL inherited from its parent. The code does not currently prove that the effective ACL excludes other local users or broad principals on every supported Windows installation. This is a concrete verification gap, not evidence that the default Windows profile ACL is necessarily unsafe.
+The desktop integration resolves the vault path from Tauri's `app_data_dir` and applies mode `0700` on Unix. On Windows, a missing application-data directory is created with the protected DACL in the `CreateDirectoryW` call itself; an existing directory is hardened and verified before any vault operation. The policy grants full access only to the current process user, Local System, and local Administrators; broad principals and additional ACEs cause a fail-closed error. This replaces reliance on the parent profile's inherited ACL.
 
 The Windows storage path has two separate properties that must not be conflated:
 
-- **Access control:** staged vault files inherit the destination directory's ACL. Replacing a vault can replace file-specific ACLs, so the containing application directory must enforce the intended access policy. The actual `app_data_dir` ACL has not yet been inspected on a Windows installation.
+- **Access control:** the desktop integration sets and reads back the `app_data_dir` DACL before vault operations. Existing `vault.nqpw` files receive their own protected DACL, while new atomic staging files inherit the directory policy. The native Windows test creates a pre-existing vault file and verifies both ACLs; an installed Tauri deployment still needs an end-to-end smoke test on a supported Windows installation.
 - **Crash durability:** the `atomic-write-file` 0.3.1 generic implementation syncs the staged file and then calls `std::fs::rename`; it does not request `MOVEFILE_WRITE_THROUGH` or sync the containing directory on Windows. The implementation therefore does not claim that a successful rename is durable across sudden power loss.
 
-The PR's Windows CI job runs the core tests and Clippy, and the desktop matrix builds the Windows target. Those checks establish native compilation/test coverage, but they do not inspect the installed application's effective DACL or characterize power-loss behavior.
+The PR's Windows CI job runs the core tests and Clippy, the desktop matrix runs the ACL runtime test on Windows and builds the Windows target. These checks verify the ACL helper on a native Windows filesystem, but they do not characterize power-loss behavior.
 
 ## Remaining security gate
 
-Do not enable real credential storage or describe NQPW v1 as independently audited until the effective ACL of the actual Tauri application data directory has been verified on supported Windows installations, the Windows power-loss durability limitation has an explicit product decision, and an independent security reviewer has examined the implementation and threat model. Logical vault-document/schema validation remains the responsibility of the consuming layer and must be completed before credential records are enabled.
+Do not enable real credential storage or describe NQPW v1 as independently audited until the native Windows ACL test passes, the Windows power-loss durability limitation has an explicit product decision, and an independent security reviewer has examined the implementation and threat model. The actual Tauri application-data directory is checked and hardened at runtime before vault operations. Logical vault-document/schema validation remains the responsibility of the consuming layer and must be completed before credential records are enabled.

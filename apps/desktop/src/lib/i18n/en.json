@@ -151,5 +151,16 @@
   "Clipboard access is unavailable. Select and copy the password manually.": "Clipboard access is unavailable. Select and copy the password manually.",
   "Vault locked. Displayed credential data has been cleared.": "Vault locked. Displayed credential data has been cleared.",
   "Vault locked automatically after inactivity.": "Vault locked automatically after inactivity.",
-  "The vault will lock after {minutes} minutes without activity.": "The vault will lock after {minutes} minutes without activity."
+  "The vault will lock after {minutes} minutes without activity.": "The vault will lock after {minutes} minutes without activity.",
+  "Exclude ambiguous characters (I, l, 1, O, 0)": "Exclude ambiguous characters (I, l, 1, O, 0)",
+  "Estimated strength": "Estimated strength",
+  "Weak": "Weak",
+  "Fair": "Fair",
+  "Strong": "Strong",
+  "Very strong": "Very strong",
+  "estimated bits": "estimated bits",
+  "Approximation based on length and selected alphabet size.": "Approximation based on length and selected alphabet size.",
+  "Leaving this screen clears the displayed password and attempts to clear the clipboard immediately. Copied passwords expire after 30 seconds if the clipboard still contains the same value.": "Leaving this screen clears the displayed password and attempts to clear the clipboard immediately. Copied passwords expire after 30 seconds if the clipboard still contains the same value.",
+  "Copied to clipboard. It will be cleared after 30 seconds if it is still unchanged.": "Copied to clipboard. It will be cleared after 30 seconds if it is still unchanged.",
+  "Clipboard could not be checked. Clear the copied password manually.": "Clipboard could not be checked. Clear the copied password manually."
 }

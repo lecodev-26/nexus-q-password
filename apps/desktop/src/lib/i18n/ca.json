@@ -151,5 +151,16 @@
   "Clipboard access is unavailable. Select and copy the password manually.": "El porta-retalls no està disponible. Selecciona i copia la contrasenya manualment.",
   "Vault locked. Displayed credential data has been cleared.": "Magatzem bloquejat. S'han esborrat les dades de credencials mostrades.",
   "Vault locked automatically after inactivity.": "El magatzem s'ha bloquejat automàticament per inactivitat.",
-  "The vault will lock after {minutes} minutes without activity.": "El magatzem es bloquejarà després de {minutes} minuts d'inactivitat."
+  "The vault will lock after {minutes} minutes without activity.": "El magatzem es bloquejarà després de {minutes} minuts d'inactivitat.",
+  "Exclude ambiguous characters (I, l, 1, O, 0)": "Exclou caràcters ambigus (I, l, 1, O, 0)",
+  "Estimated strength": "Fortalesa estimada",
+  "Weak": "Feble",
+  "Fair": "Mitjana",
+  "Strong": "Forta",
+  "Very strong": "Molt forta",
+  "estimated bits": "bits estimats",
+  "Approximation based on length and selected alphabet size.": "Estimació aproximada segons la longitud i la mida del conjunt de caràcters.",
+  "Leaving this screen clears the displayed password and attempts to clear the clipboard immediately. Copied passwords expire after 30 seconds if the clipboard still contains the same value.": "En sortir d’aquesta pantalla s’esborra la contrasenya mostrada i s’intenta buidar el porta-retalls. Les contrasenyes copiades caduquen al cap de 30 segons si el porta-retalls encara conté el mateix valor.",
+  "Copied to clipboard. It will be cleared after 30 seconds if it is still unchanged.": "Copiada al porta-retalls. S’esborrarà al cap de 30 segons si encara no ha canviat.",
+  "Clipboard could not be checked. Clear the copied password manually.": "No s’ha pogut comprovar el porta-retalls. Esborra manualment la contrasenya copiada."
 }

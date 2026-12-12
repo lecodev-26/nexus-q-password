@@ -251,3 +251,12 @@ body.dark .language-select{background:#242424;color:#eee;border-color:#444}
 body.dark .language-select{background:#242424;color:#eee;border-color:#444}
 @media(max-width:850px){.side-brand-link span{display:none}.side-brand-link{flex:0 1 auto}.side-brand{justify-content:center;flex-wrap:wrap}.brand-theme-toggle{width:30px;height:30px}}
 @media(max-width:620px){.side-brand{justify-content:flex-start;flex-wrap:nowrap}.side-brand-link span{display:block}.side-brand-link{flex:1}.top-actions{margin-left:auto}}
+
+
+/* Password generator strength and safe clipboard guidance. */
+.generator-option-wide{grid-column:1/-1}
+.strength-guidance{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;margin:15px 0 8px;padding:13px 15px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
+.strength-guidance>div{display:grid;gap:4px}.strength-guidance span{font-size:10px;color:var(--muted)}
+.strength-guidance b{font-size:13px;font-weight:750}.strength-guidance strong{font-size:11px;text-align:right}.strength-guidance>div:last-child span{text-align:right;max-width:290px}
+body.dark .strength-guidance{background:var(--surface-2);border-color:var(--line)}
+@media(max-width:620px){.generator-option-wide{grid-column:auto}.strength-guidance{grid-template-columns:1fr}.strength-guidance strong,.strength-guidance>div:last-child span{text-align:left}}

@@ -92,6 +92,7 @@ fn generate_password(
     uppercase: bool,
     digits: bool,
     symbols: bool,
+    exclude_ambiguous: bool,
 ) -> Result<String, String> {
     let generated =
         nexus_q_password_core::generate_password(nexus_q_password_core::PasswordPolicy {
@@ -100,11 +101,13 @@ fn generate_password(
             uppercase,
             digits,
             symbols,
+            exclude_ambiguous,
         })
         .map_err(|error| error.to_string())?;
 
     // The secret crosses IPC only because the user explicitly requested a generated
-    // password. The frontend clears its copy when leaving the generator screen.
+    // password. The frontend clears its copy when leaving the generator screen and
+    // applies compare-before-clear clipboard expiry when the platform permits it.
     Ok(generated.to_string())
 }
 

@@ -151,5 +151,16 @@
   "Clipboard access is unavailable. Select and copy the password manually.": "El portapapeles no está disponible. Selecciona y copia la contraseña manualmente.",
   "Vault locked. Displayed credential data has been cleared.": "Bóveda bloqueada. Se han eliminado los datos de credenciales mostrados.",
   "Vault locked automatically after inactivity.": "La bóveda se ha bloqueado automáticamente por inactividad.",
-  "The vault will lock after {minutes} minutes without activity.": "La bóveda se bloqueará tras {minutes} minutos de inactividad."
+  "The vault will lock after {minutes} minutes without activity.": "La bóveda se bloqueará tras {minutes} minutos de inactividad.",
+  "Exclude ambiguous characters (I, l, 1, O, 0)": "Excluir caracteres ambiguos (I, l, 1, O, 0)",
+  "Estimated strength": "Fortaleza estimada",
+  "Weak": "Débil",
+  "Fair": "Aceptable",
+  "Strong": "Fuerte",
+  "Very strong": "Muy fuerte",
+  "estimated bits": "bits estimados",
+  "Approximation based on length and selected alphabet size.": "Estimación aproximada según la longitud y el tamaño del conjunto de caracteres.",
+  "Leaving this screen clears the displayed password and attempts to clear the clipboard immediately. Copied passwords expire after 30 seconds if the clipboard still contains the same value.": "Al salir de esta pantalla se borra la contraseña mostrada y se intenta vaciar el portapapeles. Las contraseñas copiadas caducan a los 30 segundos si el portapapeles aún contiene el mismo valor.",
+  "Copied to clipboard. It will be cleared after 30 seconds if it is still unchanged.": "Copiada al portapapeles. Se borrará en 30 segundos si sigue sin cambios.",
+  "Clipboard could not be checked. Clear the copied password manually.": "No se pudo comprobar el portapapeles. Borra manualmente la contraseña copiada."
 }

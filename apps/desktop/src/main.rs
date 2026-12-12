@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
@@ -45,6 +45,10 @@ fn enforce_idle_lock(runtime: &mut VaultRuntime, now: Instant) -> bool {
         runtime.last_activity = None;
     }
     expired
+}
+
+fn notify_vault_locked(app: &AppHandle) {
+    let _ = app.emit("vault-locked", ());
 }
 
 fn lock_after_uncertain_commit(runtime: &mut VaultRuntime) {
@@ -162,7 +166,7 @@ fn vault_unlock(
 }
 
 #[tauri::command]
-fn vault_lock(state: State<'_, VaultState>) -> Result<(), String> {
+fn vault_lock(app: AppHandle, state: State<'_, VaultState>) -> Result<(), String> {
     let mut runtime = state
         .runtime
         .lock()
@@ -171,6 +175,7 @@ fn vault_lock(state: State<'_, VaultState>) -> Result<(), String> {
         active.lock();
     }
     runtime.last_activity = None;
+    notify_vault_locked(&app);
     Ok(())
 }
 
@@ -181,12 +186,14 @@ fn vault_exists(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn vault_is_unlocked(state: State<'_, VaultState>) -> Result<bool, String> {
+fn vault_is_unlocked(app: AppHandle, state: State<'_, VaultState>) -> Result<bool, String> {
     let mut runtime = state
         .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
-    enforce_idle_lock(&mut runtime, Instant::now());
+    if enforce_idle_lock(&mut runtime, Instant::now()) {
+        notify_vault_locked(&app);
+    }
     Ok(runtime
         .session
         .as_ref()
@@ -194,13 +201,15 @@ fn vault_is_unlocked(state: State<'_, VaultState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn vault_touch(state: State<'_, VaultState>) -> Result<(), String> {
+fn vault_touch(app: AppHandle, state: State<'_, VaultState>) -> Result<(), String> {
     let mut runtime = state
         .runtime
         .lock()
         .map_err(|_| "Vault state is unavailable.".to_string())?;
     if runtime.session.is_some() {
-        enforce_idle_lock(&mut runtime, Instant::now());
+        if enforce_idle_lock(&mut runtime, Instant::now()) {
+            notify_vault_locked(&app);
+        }
         if runtime.session.is_some() {
             runtime.last_activity = Some(Instant::now());
         }
@@ -252,6 +261,7 @@ fn vault_change_master_password(
             // The replacement may already be visible. The old in-memory key can no
             // longer be trusted to match the on-disk envelope, so fail closed.
             lock_after_uncertain_commit(&mut runtime);
+            notify_vault_locked(&app);
             return Err(
                 "Vault save outcome is uncertain. The session was locked; reopen the vault with the old or new master password to verify the committed file.".into(),
             );
@@ -265,6 +275,7 @@ fn vault_change_master_password(
         .commit_master_password_change(change)
         .map_err(|error| {
             lock_after_uncertain_commit(&mut runtime);
+            notify_vault_locked(&app);
             error.to_string()
         })?;
     runtime.last_activity = Some(Instant::now());
@@ -313,6 +324,7 @@ fn persist_credential_document(
             nexus_q_password_core::VaultStorageError::CommitOutcomeUncertain(_)
         ) {
             lock_after_uncertain_commit(runtime);
+            notify_vault_locked(app);
             return Err("Vault save outcome is uncertain. The session was locked; reopen the vault to verify the committed file.".into());
         }
         return Err(error.to_string());
@@ -389,8 +401,10 @@ fn main() {
                 loop {
                     std::thread::sleep(Duration::from_secs(1));
                     let state = app_handle.state::<VaultState>();
-                    if let Ok(mut runtime) = state.runtime.lock() {
-                        enforce_idle_lock(&mut runtime, Instant::now());
+                    if let Ok(mut runtime) = state.runtime.lock()
+                        && enforce_idle_lock(&mut runtime, Instant::now())
+                    {
+                        notify_vault_locked(&app_handle);
                     }
                 }
             });

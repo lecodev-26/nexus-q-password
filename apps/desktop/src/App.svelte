@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
 
   type Page = "overview" | "passwords" | "generator" | "backups" | "settings";
   type CredentialRecord = {
@@ -344,6 +345,18 @@
   }
 
   onMount(() => {
+    let unlistenVaultLocked: (() => void) | undefined;
+    void listen("vault-locked", () => {
+      vaultUnlocked = false;
+      masterPassword = "";
+      confirmMasterPassword = "";
+      newMasterPassword = "";
+      confirmNewMasterPassword = "";
+      clearCredentialState();
+      vaultMessage = "Vault locked. Displayed credential data has been cleared.";
+      vaultMessageError = false;
+    }).then((unlisten) => { unlistenVaultLocked = unlisten; });
+
     applyTheme(localStorage.getItem("nexus-q-password-theme") === "dark");
     const savedInterval = Number(localStorage.getItem("nexus-q-password-auto-lock") ?? "5");
     autoLockMinutes = [1, 5, 10, 15, 30].includes(savedInterval) ? savedInterval : 5;
@@ -378,6 +391,7 @@
       }
     }, 2000);
     return () => {
+      unlistenVaultLocked?.();
       activityEvents.forEach((event) => window.removeEventListener(event, reportActivity));
       window.clearInterval(statusTimer);
     };

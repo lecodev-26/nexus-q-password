@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(windows))]
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;

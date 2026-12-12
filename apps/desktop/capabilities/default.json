@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal permissions for NEXUS-Q Password",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
 }

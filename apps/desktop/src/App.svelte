@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
   import { isLocale, localeNames, translate, type Locale } from "./lib/i18n";
 
   type Page = "overview" | "passwords" | "generator" | "backups" | "settings";
@@ -53,6 +54,12 @@
   let credentialTags = "";
   let credentialFavorite = false;
   let revealedCredentialIds: string[] = [];
+  let backupPassword = "";
+  let confirmBackupPassword = "";
+  let restoreBackupPassword = "";
+  let backupBusy = false;
+  let backupMessage = "";
+  let backupMessageError = false;
 
   const navigation: { id: Page; icon: string; label: string }[] = [
     { id: "overview", icon: "◫", label: "Overview" },
@@ -91,6 +98,11 @@
   }
 
   function navigate(next: Page): void {
+    if (next !== "backups") {
+      backupPassword = "";
+      confirmBackupPassword = "";
+      restoreBackupPassword = "";
+    }
     if (next !== "generator") {
       void clearGeneratedClipboard();
       generatedPassword = "";
@@ -118,6 +130,71 @@
       generatorMessage = t("The password could not be generated. Check the selected options and try again.");
     } finally {
       generatorBusy = false;
+    }
+  }
+
+  async function exportEncryptedBackup(): Promise<void> {
+    backupMessage = "";
+    backupMessageError = false;
+    if (backupPassword.length < 12) {
+      backupMessage = t("Use a backup password with at least 12 characters.");
+      backupMessageError = true;
+      return;
+    }
+    if (backupPassword !== confirmBackupPassword) {
+      backupMessage = t("The backup passwords do not match.");
+      backupMessageError = true;
+      return;
+    }
+    backupBusy = true;
+    try {
+      const destination = await saveFileDialog({
+        title: t("Save encrypted backup"),
+        defaultPath: "nexus-q-password-backup.nqbk",
+        filters: [{ name: "NEXUS-Q encrypted backup", extensions: ["nqbk"] }],
+      });
+      if (!destination) return;
+      await invoke("vault_backup_export", { backupPassword, destination });
+      backupMessage = t("Encrypted backup created successfully.");
+    } catch (error) {
+      backupMessage = `${t("The backup could not be created.")} ${String(error)}`;
+      backupMessageError = true;
+    } finally {
+      backupPassword = "";
+      confirmBackupPassword = "";
+      backupBusy = false;
+    }
+  }
+
+  async function restoreEncryptedBackup(): Promise<void> {
+    backupMessage = "";
+    backupMessageError = false;
+    if (restoreBackupPassword.length < 12) {
+      backupMessage = t("Enter the backup password with at least 12 characters.");
+      backupMessageError = true;
+      return;
+    }
+    const confirmed = window.confirm(t("Restoring replaces every credential in the current vault. Continue?"));
+    if (!confirmed) return;
+    backupBusy = true;
+    try {
+      const selected = await openFileDialog({
+        title: t("Select encrypted backup to restore"),
+        multiple: false,
+        directory: false,
+        filters: [{ name: "NEXUS-Q encrypted backup", extensions: ["nqbk"] }],
+      });
+      if (!selected || Array.isArray(selected)) return;
+      await invoke("vault_backup_restore", { backupPassword: restoreBackupPassword, source: selected });
+      clearCredentialState();
+      await refreshCredentials();
+      backupMessage = t("Backup restored successfully. Your current vault password remains unchanged.");
+    } catch (error) {
+      backupMessage = `${t("The backup could not be restored. The current vault was not intentionally replaced.")} ${String(error)}`;
+      backupMessageError = true;
+    } finally {
+      restoreBackupPassword = "";
+      backupBusy = false;
     }
   }
 
@@ -257,6 +334,9 @@
     credentials = [];
     credentialSearch = "";
     revealedCredentialIds = [];
+    backupPassword = "";
+    confirmBackupPassword = "";
+    restoreBackupPassword = "";
     clearCredentialForm();
   }
 
@@ -662,8 +742,28 @@
       </section>
     {:else if page === "backups"}
       <section class="content">
-        <div class="hero-card"><p class="eyebrow">{t("RECOVERY & PORTABILITY")}</p><h2>{t("Encrypted backups")}</h2><p class="muted">{t("Backups will use an independent password, salt, key derivation parameters, and authenticated encryption.")}</p></div>
-        <div class="empty-state"><span class="feature-icon">◷</span><h3>{t("Backup system in development")}</h3><p class="muted">{t("Backup and restore will be enabled only after format and recovery tests pass.")}</p></div>
+        <div class="hero-card"><p class="eyebrow">{t("RECOVERY & PORTABILITY")}</p><h2>{t("Encrypted backups")}</h2><p class="muted">{t("Create a portable encrypted snapshot protected by a backup password independent from your vault password. The backup uses its own random salt, nonce, and Argon2id key derivation.")}</p></div>
+        {#if !vaultUnlocked}
+          <div class="empty-state"><span class="feature-icon">◷</span><h3>{t("Unlock your vault first")}</h3><p class="muted">{t("Backup and restore are available only while your vault is unlocked.")}</p></div>
+        {:else}
+          <div class="backup-card">
+            <div><p class="eyebrow">{t("EXPORT")}</p><h3>{t("Create encrypted backup")}</h3><p class="muted">{t("Choose a separate backup password. You will need it to restore this file; it cannot be recovered if forgotten.")}</p></div>
+            <form class="backup-form" onsubmit={(event) => { event.preventDefault(); void exportEncryptedBackup(); }}>
+              <label>{t("Backup password")}<input type="password" bind:value={backupPassword} minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+              <label>{t("Confirm backup password")}<input type="password" bind:value={confirmBackupPassword} minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+              <button class="primary-action" type="submit" disabled={backupBusy}>{backupBusy ? t("Working…") : t("Save encrypted backup")}</button>
+            </form>
+          </div>
+          <div class="backup-card">
+            <div><p class="eyebrow">{t("RESTORE")}</p><h3>{t("Restore encrypted backup")}</h3><p class="muted">{t("The backup is fully authenticated and its credential schema validated before the current vault is replaced. Your current vault master password remains unchanged.")}</p></div>
+            <form class="backup-form" onsubmit={(event) => { event.preventDefault(); void restoreEncryptedBackup(); }}>
+              <label>{t("Backup password")}<input type="password" bind:value={restoreBackupPassword} minlength="12" maxlength="1024" autocomplete="current-password" required /></label>
+              <button class="secondary-action" type="submit" disabled={backupBusy}>{backupBusy ? t("Working…") : t("Choose backup and restore")}</button>
+            </form>
+          </div>
+        {/if}
+        {#if backupMessage}<p class:message-error={backupMessageError} class="backup-message" aria-live="polite">{backupMessage}</p>{/if}
+        <p class="settings-note">{t("Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.")}</p>
       </section>
     {:else}
       <section class="content">

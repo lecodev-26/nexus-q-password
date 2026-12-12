@@ -65,3 +65,5 @@ This feature is a separate protocol design, not an extension of the password-vau
 - CI runs formatting, linting, tests, frontend checks/build, and creates temporary platform artifacts only. No automatic release or deployment.
 
 Credential payload schema v1, validation limits, CRUD/search behavior, legacy empty-payload handling, and plaintext-memory controls are specified in [`docs/security/CREDENTIAL_RECORDS.md`](../security/CREDENTIAL_RECORDS.md).
+
+Independent NQBK backup encryption, atomic export, full-schema validation before restore, and recovery instructions are specified in [`docs/security/ENCRYPTED_BACKUP_AND_RESTORE.md`](../security/ENCRYPTED_BACKUP_AND_RESTORE.md).

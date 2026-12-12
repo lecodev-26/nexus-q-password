@@ -347,6 +347,86 @@ fn sync_parent_directory(path: &Path) -> io::Result<()> {
     fs::File::open(parent)?.sync_all()
 }
 
+/// Atomically publish an encrypted NQBK backup to a user-selected destination.
+pub fn save_backup_file(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), VaultStorageError> {
+    validate_backup_shape(envelope)?;
+    let path = path.as_ref();
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && (metadata.file_type().is_symlink() || !metadata.is_file())
+    {
+        return Err(VaultStorageError::InvalidFileType);
+    }
+    #[cfg(not(windows))]
+    {
+        let mut atomic = AtomicWriteFile::open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            atomic.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        atomic.write_all(envelope)?;
+        atomic
+            .commit()
+            .map_err(VaultStorageError::CommitOutcomeUncertain)?;
+    }
+    #[cfg(windows)]
+    save_envelope_windows(path, envelope).map_err(VaultStorageError::CommitOutcomeUncertain)?;
+    Ok(())
+}
+
+/// Read a bounded NQBK backup without following symbolic links or reparse points.
+pub fn load_backup_file(path: impl AsRef<Path>) -> Result<Vec<u8>, VaultStorageError> {
+    let path = path.as_ref();
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(VaultStorageError::InvalidFileType);
+    }
+    if metadata.len() > MAX_VAULT_BYTES as u64 {
+        return Err(VaultStorageError::TooLarge);
+    }
+    let mut envelope = Vec::with_capacity(metadata.len() as usize);
+    file.take((MAX_VAULT_BYTES + 1) as u64)
+        .read_to_end(&mut envelope)?;
+    if envelope.len() > MAX_VAULT_BYTES {
+        return Err(VaultStorageError::TooLarge);
+    }
+    validate_backup_shape(&envelope)?;
+    Ok(envelope)
+}
+
+fn validate_backup_shape(envelope: &[u8]) -> Result<(), VaultStorageError> {
+    if envelope.len() > MAX_VAULT_BYTES {
+        return Err(VaultStorageError::TooLarge);
+    }
+    if envelope.len() < HEADER_LEN + TAG_LEN || &envelope[..4] != b"NQBK" {
+        return Err(VaultStorageError::InvalidEnvelope);
+    }
+    let declared = u64::from_be_bytes(
+        envelope[58..66]
+            .try_into()
+            .map_err(|_| VaultStorageError::InvalidEnvelope)?,
+    );
+    let declared = usize::try_from(declared).map_err(|_| VaultStorageError::InvalidEnvelope)?;
+    if declared < TAG_LEN || declared != envelope.len() - HEADER_LEN {
+        return Err(VaultStorageError::InvalidEnvelope);
+    }
+    Ok(())
+}
+
 /// Read an encrypted envelope without following a symbolic link and with a hard size bound.
 pub fn load_envelope(path: impl AsRef<Path>) -> Result<Vec<u8>, VaultStorageError> {
     let path = path.as_ref();
@@ -412,6 +492,34 @@ mod tests {
 
     fn encrypted_fixture() -> Vec<u8> {
         seal_payload(b"test master password", b"encrypted vault fixture").expect("seal fixture")
+    }
+
+    #[test]
+    fn backup_storage_round_trips_only_nqbk_containers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("recovery.nqbk");
+        let backup =
+            crate::seal_backup(b"independent backup passphrase", b"snapshot").expect("seal backup");
+        save_backup_file(&path, &backup).expect("save backup");
+        assert_eq!(load_backup_file(&path).expect("load backup"), backup);
+        assert!(load_envelope(&path).is_err());
+    }
+
+    #[test]
+    fn backup_storage_rejects_vault_envelopes_and_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target.nqbk");
+        let link = dir.path().join("link.nqbk");
+        let vault = crate::seal_payload(b"vault master password", b"snapshot").expect("vault");
+        assert!(save_backup_file(&target, &vault).is_err());
+        let backup =
+            crate::seal_backup(b"independent backup passphrase", b"snapshot").expect("backup");
+        save_backup_file(&target, &backup).expect("save");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, &link).expect("symlink");
+            assert!(load_backup_file(&link).is_err());
+        }
     }
 
     #[test]

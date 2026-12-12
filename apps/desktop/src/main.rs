@@ -375,6 +375,126 @@ fn persist_credential_document(
     Ok(())
 }
 
+fn reject_backup_over_vault_path(
+    destination: &std::path::Path,
+    vault_path: &std::path::Path,
+) -> Result<(), String> {
+    let destination_parent = destination
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let vault_parent = vault_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let destination_parent = destination_parent
+        .canonicalize()
+        .map_err(|_| "Backup destination directory is unavailable.".to_string())?;
+    let vault_parent = vault_parent
+        .canonicalize()
+        .map_err(|_| "Vault directory is unavailable.".to_string())?;
+    let destination_name = destination
+        .file_name()
+        .ok_or_else(|| "Choose a valid backup file name.".to_string())?;
+    let vault_name = vault_path
+        .file_name()
+        .ok_or_else(|| "Vault file path is unavailable.".to_string())?;
+    let destination_full = destination_parent.join(destination_name);
+    let vault_full = vault_parent.join(vault_name);
+    #[cfg(windows)]
+    let same_path = destination_full
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&vault_full.to_string_lossy());
+    #[cfg(not(windows))]
+    let same_path = destination_full == vault_full;
+    if same_path {
+        return Err(
+            "Choose a separate file for the backup; the live vault cannot be overwritten.".into(),
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vault_backup_export(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    backup_password: Zeroizing<String>,
+    destination: String,
+) -> Result<(), String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    let session = runtime
+        .session
+        .as_ref()
+        .ok_or_else(|| "Vault is locked.".to_string())?;
+    let vault_path = vault_file_path(&app)?;
+    let destination = PathBuf::from(destination);
+    reject_backup_over_vault_path(&destination, &vault_path)?;
+    let envelope =
+        nexus_q_password_core::load_envelope(&vault_path).map_err(|error| error.to_string())?;
+    let plaintext = session.open(&envelope).map_err(|error| error.to_string())?;
+    let document = nexus_q_password_core::VaultDocument::from_plaintext(&plaintext)
+        .map_err(|error| error.to_string())?;
+    let canonical_plaintext = document.to_plaintext().map_err(|error| error.to_string())?;
+    let backup_password = Zeroizing::new(backup_password.as_bytes().to_vec());
+    let backup = nexus_q_password_core::seal_backup(&backup_password, &canonical_plaintext)
+        .map_err(|error| error.to_string())?;
+    nexus_q_password_core::save_backup_file(&destination, &backup)
+        .map_err(|error| error.to_string())?;
+    runtime.last_activity = Some(Instant::now());
+    Ok(())
+}
+
+#[tauri::command]
+fn vault_backup_restore(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    backup_password: Zeroizing<String>,
+    source: String,
+) -> Result<(), String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    if runtime.session.is_none() {
+        return Err("Vault is locked.".into());
+    }
+    let source = PathBuf::from(source);
+    let backup =
+        nexus_q_password_core::load_backup_file(&source).map_err(|error| error.to_string())?;
+    let backup_password = Zeroizing::new(backup_password.as_bytes().to_vec());
+    let plaintext = nexus_q_password_core::open_backup(&backup_password, &backup)
+        .map_err(|error| error.to_string())?;
+    // Do not publish anything until authentication and complete logical-schema validation pass.
+    let document = nexus_q_password_core::VaultDocument::from_plaintext(&plaintext)
+        .map_err(|error| error.to_string())?;
+    let canonical_plaintext = document.to_plaintext().map_err(|error| error.to_string())?;
+    let session = runtime
+        .session
+        .as_ref()
+        .ok_or_else(|| "Vault is locked.".to_string())?;
+    let restored_envelope = session
+        .seal(&canonical_plaintext)
+        .map_err(|error| error.to_string())?;
+    let vault_path = vault_file_path(&app)?;
+    if let Err(error) = nexus_q_password_core::save_envelope(&vault_path, &restored_envelope) {
+        if matches!(
+            error,
+            nexus_q_password_core::VaultStorageError::CommitOutcomeUncertain(_)
+        ) {
+            lock_after_uncertain_commit(&mut runtime);
+            notify_vault_locked(&app);
+            return Err("Restore publication is uncertain. The vault session was locked; reopen the vault to verify the restored file.".into());
+        }
+        return Err(error.to_string());
+    }
+    runtime.last_activity = Some(Instant::now());
+    Ok(())
+}
+
 #[tauri::command]
 fn vault_credentials_list(
     app: AppHandle,
@@ -513,6 +633,7 @@ fn main() {
     configure_webkit_fontconfig();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(VaultState::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -544,6 +665,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             generate_password,
+            vault_backup_export,
+            vault_backup_restore,
             vault_create,
             vault_unlock,
             vault_lock,

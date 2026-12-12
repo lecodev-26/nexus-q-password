@@ -260,3 +260,13 @@ body.dark .language-select{background:#242424;color:#eee;border-color:#444}
 .strength-guidance b{font-size:13px;font-weight:750}.strength-guidance strong{font-size:11px;text-align:right}.strength-guidance>div:last-child span{text-align:right;max-width:290px}
 body.dark .strength-guidance{background:var(--surface-2);border-color:var(--line)}
 @media(max-width:620px){.generator-option-wide{grid-column:auto}.strength-guidance{grid-template-columns:1fr}.strength-guidance strong,.strength-guidance>div:last-child span{text-align:left}}
+
+
+.backup-card { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text); }
+.backup-card h3 { margin: 4px 0 6px; font-size: 15px; }
+.backup-card .muted { margin: 0; }
+.backup-form { display: grid; gap: 12px; }
+.backup-form label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.backup-form input { width: 100%; min-width: 0; box-sizing: border-box; border-color: var(--line); background: var(--surface-2); color: var(--text); }
+.backup-message { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; color: var(--text); }
+.backup-message.message-error { border-color: var(--danger, #888); }

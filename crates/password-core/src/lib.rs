@@ -272,7 +272,7 @@ pub(crate) fn decrypt_with_key(
     Ok(Zeroizing::new(plaintext))
 }
 
-fn validate_parameters(
+pub(crate) fn validate_parameters(
     memory_kib: u32,
     iterations: u32,
     parallelism: u8,
@@ -544,8 +544,14 @@ mod envelope_parser_tests {
     }
 }
 
+pub mod backup;
+pub use backup::{BackupError, open_backup, seal_backup};
+
 pub mod vault_storage;
-pub use vault_storage::{VaultStorageError, create_envelope, load_envelope, save_envelope};
+pub use vault_storage::{
+    VaultStorageError, create_envelope, load_backup_file, load_envelope, save_backup_file,
+    save_envelope,
+};
 
 pub mod vault_session;
 pub use vault_session::{PasswordChange, VaultSession};

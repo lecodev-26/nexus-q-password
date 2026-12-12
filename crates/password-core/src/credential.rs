@@ -95,9 +95,9 @@ impl std::fmt::Debug for CredentialRecord {
             .field("notes", &"[REDACTED]")
             .field("category", &"[REDACTED]")
             .field("tags", &"[REDACTED]")
-            .field("favorite", &self.favorite)
-            .field("created_at", &self.created_at)
-            .field("updated_at", &self.updated_at)
+            .field("favorite", &"[REDACTED]")
+            .field("created_at", &"[REDACTED]")
+            .field("updated_at", &"[REDACTED]")
             .finish()
     }
 }

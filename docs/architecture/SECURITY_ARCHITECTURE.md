@@ -25,6 +25,8 @@ The password-derived 32-byte key is used only for the AEAD operation. No passwor
 
 The implemented master-password and session transitions, secret ownership, uncertain-save handling, and related tests are recorded in [`docs/security/SESSION_LIFECYCLE.md`](../security/SESSION_LIFECYCLE.md).
 
+Automatic inactivity, foreground-focus, and suspend/resume locking behavior and its deterministic tests are specified in [`docs/security/AUTOMATIC_VAULT_LOCK.md`](../security/AUTOMATIC_VAULT_LOCK.md).
+
 ## Vault plaintext model
 
 The encrypted payload contains the entire logical vault, including credential fields and sensitive metadata such as titles, usernames, URLs, notes, tags, and timestamps. Public header fields are limited to what is needed to locate and parameterize decryption: magic, format version, KDF/cipher identifiers, KDF parameters, salt, and nonce. Do not put credential titles, usernames, URLs, record counts, or user identity in the public header.

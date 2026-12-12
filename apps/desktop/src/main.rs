@@ -16,6 +16,8 @@ struct VaultRuntime {
     session: Option<nexus_q_password_core::VaultSession>,
     last_activity: Option<Instant>,
     idle_timeout: Duration,
+    last_system_check: Instant,
+    last_wall_check: SystemTime,
 }
 
 impl Default for VaultRuntime {
@@ -24,6 +26,8 @@ impl Default for VaultRuntime {
             session: None,
             last_activity: None,
             idle_timeout: Duration::from_secs(300),
+            last_system_check: Instant::now(),
+            last_wall_check: SystemTime::now(),
         }
     }
 }
@@ -37,7 +41,7 @@ fn enforce_idle_lock(runtime: &mut VaultRuntime, now: Instant) -> bool {
     let expired = runtime.session.is_some()
         && runtime
             .last_activity
-            .is_some_and(|last| now.duration_since(last) >= runtime.idle_timeout);
+            .is_none_or(|last| now.duration_since(last) >= runtime.idle_timeout);
     if expired {
         if let Some(mut session) = runtime.session.take() {
             session.lock();
@@ -51,11 +55,48 @@ fn notify_vault_locked(app: &AppHandle) {
     let _ = app.emit("vault-locked", ());
 }
 
-fn lock_after_uncertain_commit(runtime: &mut VaultRuntime) {
+fn lock_runtime(runtime: &mut VaultRuntime) -> bool {
+    let was_unlocked = runtime.session.is_some();
     if let Some(mut session) = runtime.session.take() {
         session.lock();
     }
     runtime.last_activity = None;
+    was_unlocked
+}
+
+fn lock_after_uncertain_commit(runtime: &mut VaultRuntime) {
+    lock_runtime(runtime);
+}
+
+fn detect_system_suspend(
+    runtime: &mut VaultRuntime,
+    monotonic_now: Instant,
+    wall_now: SystemTime,
+) -> bool {
+    let monotonic_elapsed = monotonic_now.saturating_duration_since(runtime.last_system_check);
+    let wall_elapsed = wall_now
+        .duration_since(runtime.last_wall_check)
+        .unwrap_or_default();
+    runtime.last_system_check = monotonic_now;
+    runtime.last_wall_check = wall_now;
+
+    // Instant may pause while a machine sleeps on some platforms. Comparing it
+    // with wall time lets the backend fail closed immediately after resume.
+    // A wall-clock jump forward also locks, which is the safer outcome.
+    let resumed_from_suspend = wall_elapsed > monotonic_elapsed + Duration::from_secs(2);
+    if resumed_from_suspend && runtime.session.is_some() {
+        lock_runtime(runtime)
+    } else {
+        enforce_idle_lock(runtime, monotonic_now)
+    }
+}
+
+fn validate_idle_timeout(seconds: u64) -> Result<(), String> {
+    if [60, 300, 600, 900, 1800].contains(&seconds) {
+        Ok(())
+    } else {
+        Err("Unsupported automatic-lock interval.".into())
+    }
 }
 
 fn validate_new_master_password(password: &str) -> Result<(), String> {
@@ -222,9 +263,7 @@ fn vault_touch(app: AppHandle, state: State<'_, VaultState>) -> Result<(), Strin
 
 #[tauri::command]
 fn vault_set_idle_timeout(state: State<'_, VaultState>, seconds: u64) -> Result<(), String> {
-    if ![60, 300, 600, 900, 1800].contains(&seconds) {
-        return Err("Unsupported automatic-lock interval.".into());
-    }
+    validate_idle_timeout(seconds)?;
     let mut runtime = state
         .runtime
         .lock()
@@ -482,13 +521,26 @@ fn main() {
                     std::thread::sleep(Duration::from_secs(1));
                     let state = app_handle.state::<VaultState>();
                     if let Ok(mut runtime) = state.runtime.lock()
-                        && enforce_idle_lock(&mut runtime, Instant::now())
+                        && detect_system_suspend(&mut runtime, Instant::now(), SystemTime::now())
                     {
                         notify_vault_locked(&app_handle);
                     }
                 }
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Focused(false)) {
+                let state = window.state::<VaultState>();
+                if let Ok(mut runtime) = state.runtime.lock()
+                    && lock_runtime(&mut runtime)
+                {
+                    // Losing foreground focus includes OS session-lock screens. Locking
+                    // on every focus loss is deliberately conservative and avoids
+                    // depending on a particular desktop environment's lock API.
+                    let _ = window.emit("vault-locked", ());
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             generate_password,
@@ -511,10 +563,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        VaultRuntime, enforce_idle_lock, lock_after_uncertain_commit, validate_new_master_password,
+        VaultRuntime, detect_system_suspend, enforce_idle_lock, lock_after_uncertain_commit,
+        lock_runtime, validate_idle_timeout, validate_new_master_password,
     };
     use nexus_q_password_core::VaultSession;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     #[test]
     fn idle_lock_timeout_is_configurable_only_with_supported_values() {
@@ -530,6 +583,8 @@ mod tests {
             session: Some(session),
             last_activity: Some(now),
             idle_timeout: Duration::from_secs(300),
+            last_system_check: now,
+            last_wall_check: SystemTime::now(),
         };
         assert!(!enforce_idle_lock(&mut runtime, now));
         assert!(runtime.session.is_some());
@@ -541,12 +596,88 @@ mod tests {
     }
 
     #[test]
+    fn automatic_lock_accepts_only_supported_intervals() {
+        for seconds in [60, 300, 600, 900, 1800] {
+            assert!(validate_idle_timeout(seconds).is_ok());
+        }
+        for seconds in [0, 30, 120, 240, 3600] {
+            assert!(validate_idle_timeout(seconds).is_err());
+        }
+    }
+
+    #[test]
+    fn missing_activity_timestamp_fails_closed_for_an_unlocked_session() {
+        let (session, _) = VaultSession::create(b"test master password", b"").expect("create");
+        let now = Instant::now();
+        let mut runtime = VaultRuntime {
+            session: Some(session),
+            last_activity: None,
+            idle_timeout: Duration::from_secs(300),
+            last_system_check: now,
+            last_wall_check: SystemTime::now(),
+        };
+
+        assert!(enforce_idle_lock(&mut runtime, now));
+        assert!(runtime.session.is_none());
+        assert!(runtime.last_activity.is_none());
+    }
+
+    #[test]
+    fn system_suspend_locks_session_immediately_after_resume() {
+        let (session, _) = VaultSession::create(b"test master password", b"").expect("create");
+        let monotonic_start = Instant::now();
+        let wall_start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut runtime = VaultRuntime {
+            session: Some(session),
+            last_activity: Some(monotonic_start),
+            idle_timeout: Duration::from_secs(1800),
+            last_system_check: monotonic_start,
+            last_wall_check: wall_start,
+        };
+
+        assert!(!detect_system_suspend(
+            &mut runtime,
+            monotonic_start + Duration::from_secs(1),
+            wall_start + Duration::from_secs(1),
+        ));
+        assert!(runtime.session.is_some());
+
+        assert!(detect_system_suspend(
+            &mut runtime,
+            monotonic_start + Duration::from_secs(2),
+            wall_start + Duration::from_secs(600),
+        ));
+        assert!(runtime.session.is_none());
+        assert!(runtime.last_activity.is_none());
+    }
+
+    #[test]
+    fn foreground_focus_loss_locks_and_clears_session_state() {
+        let (session, _) = VaultSession::create(b"test master password", b"").expect("create");
+        let now = Instant::now();
+        let mut runtime = VaultRuntime {
+            session: Some(session),
+            last_activity: Some(now),
+            idle_timeout: Duration::from_secs(300),
+            last_system_check: now,
+            last_wall_check: SystemTime::now(),
+        };
+
+        assert!(lock_runtime(&mut runtime));
+        assert!(runtime.session.is_none());
+        assert!(runtime.last_activity.is_none());
+        assert!(!lock_runtime(&mut runtime));
+    }
+
+    #[test]
     fn uncertain_password_change_commit_locks_and_discards_the_session() {
         let (session, _) = VaultSession::create(b"test master password", b"").expect("create");
         let mut runtime = VaultRuntime {
             session: Some(session),
             last_activity: Some(Instant::now()),
             idle_timeout: Duration::from_secs(300),
+            last_system_check: Instant::now(),
+            last_wall_check: SystemTime::now(),
         };
 
         lock_after_uncertain_commit(&mut runtime);

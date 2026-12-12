@@ -509,7 +509,6 @@ mod tests {
     fn backup_storage_rejects_vault_envelopes_and_symlinks() {
         let dir = tempfile::tempdir().expect("tempdir");
         let target = dir.path().join("target.nqbk");
-        let link = dir.path().join("link.nqbk");
         let vault = crate::seal_payload(b"vault master password", b"snapshot").expect("vault");
         assert!(save_backup_file(&target, &vault).is_err());
         let backup =
@@ -517,6 +516,7 @@ mod tests {
         save_backup_file(&target, &backup).expect("save");
         #[cfg(unix)]
         {
+            let link = dir.path().join("link.nqbk");
             std::os::unix::fs::symlink(&target, &link).expect("symlink");
             assert!(load_backup_file(&link).is_err());
         }

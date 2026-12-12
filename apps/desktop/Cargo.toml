@@ -13,3 +13,6 @@ tauri-build = "2.7.4"
 tauri = "2.12.5"
 nexus-q-password-core = { path = "../../crates/password-core" }
 zeroize = { version = "1.8", features = ["alloc", "serde"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }

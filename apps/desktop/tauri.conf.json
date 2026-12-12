@@ -11,14 +11,16 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{
-      "title": "NEXUS-Q Password",
-      "width": 1440,
-      "height": 940,
-      "minWidth": 980,
-      "minHeight": 680,
-      "resizable": true
-    }],
+    "windows": [
+      {
+        "title": "NEXUS-Q Password",
+        "width": 1440,
+        "height": 940,
+        "minWidth": 980,
+        "minHeight": 680,
+        "resizable": true
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost http://localhost:1421 ws://localhost:1421"
     }
@@ -26,7 +28,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ],
     "category": "Utility",
     "shortDescription": "Local-first encrypted password manager",
     "longDescription": "NEXUS-Q Password is an independent local-first desktop password manager with an encrypted credential vault."

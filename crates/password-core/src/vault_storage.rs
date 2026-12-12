@@ -8,6 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(not(windows))]
 use atomic_write_file::AtomicWriteFile;
 
 use crate::{HEADER_LEN, MAX_VAULT_BYTES, TAG_LEN};
@@ -19,6 +20,8 @@ pub enum VaultStorageError {
     TooLarge,
     InvalidFileType,
     InvalidEnvelope,
+    PublishedButNotDurable(io::Error),
+    CommitOutcomeUncertain(io::Error),
 }
 
 impl std::fmt::Display for VaultStorageError {
@@ -28,6 +31,12 @@ impl std::fmt::Display for VaultStorageError {
             Self::TooLarge => f.write_str("Vault file exceeds the supported size limit."),
             Self::InvalidFileType => f.write_str("Vault path must refer to a regular file."),
             Self::InvalidEnvelope => f.write_str("Vault envelope is malformed."),
+            Self::PublishedButNotDurable(_) => {
+                f.write_str("Vault was published, but directory durability could not be confirmed.")
+            }
+            Self::CommitOutcomeUncertain(_) => {
+                f.write_str("Vault save failed; inspect the destination before retrying because publication may have completed.")
+            }
         }
     }
 }
@@ -35,7 +44,9 @@ impl std::fmt::Display for VaultStorageError {
 impl std::error::Error for VaultStorageError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(error) => Some(error),
+            Self::Io(error)
+            | Self::PublishedButNotDurable(error)
+            | Self::CommitOutcomeUncertain(error) => Some(error),
             _ => None,
         }
     }
@@ -49,9 +60,9 @@ impl From<io::Error> for VaultStorageError {
 
 /// Atomically replace `path` with a complete encrypted NQPW envelope.
 ///
-/// The temporary file is created by `atomic-write-file` in the destination directory,
-/// synced before replacement, and the parent directory is synced by that crate after
-/// the rename. On Unix the temporary file is explicitly restricted to mode `0600`.
+/// The temporary file is created in the destination directory and synced before
+/// replacement. Unix uses `atomic-write-file` and syncs the parent directory; Windows
+/// uses `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`. Unix temporary files are mode `0600`.
 pub fn save_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), VaultStorageError> {
     validate_envelope_shape(envelope)?;
     let path = path.as_ref();
@@ -62,15 +73,105 @@ pub fn save_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), Vaul
         return Err(VaultStorageError::InvalidFileType);
     }
 
-    let mut atomic = AtomicWriteFile::open(path)?;
-    #[cfg(unix)]
+    #[cfg(not(windows))]
     {
-        use std::os::unix::fs::PermissionsExt;
-        atomic.set_permissions(fs::Permissions::from_mode(0o600))?;
+        let mut atomic = AtomicWriteFile::open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            atomic.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        atomic.write_all(envelope)?;
+        // On Unix, the atomic writer renames the staged file and then syncs the parent
+        // directory. If that final sync fails, commit returns an error after publication.
+        // The crate does not expose which stage failed, so callers must treat the outcome
+        // as uncertain and inspect the destination before retrying.
+        atomic
+            .commit()
+            .map_err(VaultStorageError::CommitOutcomeUncertain)?;
     }
-    atomic.write_all(envelope)?;
-    atomic.commit()?;
+    #[cfg(windows)]
+    save_envelope_windows(path, envelope).map_err(VaultStorageError::CommitOutcomeUncertain)?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn save_envelope_windows(path: &Path, envelope: &[u8]) -> io::Result<()> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+
+    for _ in 0..16 {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random)
+            .map_err(|_| io::Error::other("secure temporary-name generation failed"))?;
+        let mut suffix = String::with_capacity(random.len() * 2);
+        for byte in random {
+            use std::fmt::Write as _;
+            write!(&mut suffix, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        let mut temporary_name = OsString::from(".");
+        temporary_name.push(name);
+        temporary_name.push(".");
+        temporary_name.push(suffix);
+        temporary_name.push(".tmp");
+        let temporary_path = parent.join(temporary_name);
+
+        let mut file = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+
+        let write_result = file.write_all(envelope).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error);
+        }
+
+        let source: Vec<u16> = temporary_path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let destination: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: both paths are NUL-terminated UTF-16 buffers that remain alive for the call.
+        // The staged file is in the destination directory, so replacement stays on-volume.
+        let published = unsafe {
+            MoveFileExW(
+                source.as_ptr(),
+                destination.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if published != 0 {
+            return Ok(());
+        }
+
+        let error = io::Error::last_os_error();
+        let _ = fs::remove_file(&temporary_path);
+        return Err(error);
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique vault staging file",
+    ))
 }
 
 /// Create a new encrypted vault atomically without replacing an existing path.
@@ -102,7 +203,7 @@ pub fn create_envelope(path: impl AsRef<Path>, envelope: &[u8]) -> Result<(), Va
     }
 
     #[cfg(unix)]
-    sync_parent_directory(path)?;
+    sync_parent_directory(path).map_err(VaultStorageError::PublishedButNotDurable)?;
     Ok(())
 }
 
@@ -150,10 +251,7 @@ fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    #[link(name = "Kernel32")]
-    unsafe extern "system" {
-        fn MoveFileExW(existing_name: *const u16, new_name: *const u16, flags: u32) -> i32;
-    }
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let destination: Vec<u16> = destination
@@ -162,7 +260,13 @@ fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
         .chain(Some(0))
         .collect();
     // SAFETY: both buffers are NUL-terminated and remain alive for the duration of the call.
-    let result = unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0) };
+    let result = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    };
     if result != 0 {
         Ok(())
     } else {
@@ -181,10 +285,11 @@ fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     target_os = "macos",
     windows
 )))]
-fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
-    // A hard link is an atomic no-replace publication primitive where supported.
-    fs::hard_link(source, destination)?;
-    fs::remove_file(source)
+fn rename_noreplace(_source: &Path, _destination: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "atomic no-replace publication is not supported on this platform",
+    ))
 }
 
 fn create_staging_file(path: &Path) -> Result<(PathBuf, fs::File), VaultStorageError> {
@@ -378,6 +483,21 @@ mod tests {
         let envelope = encrypted_fixture();
         save_envelope(&path, &envelope).expect("save");
         assert_eq!(load_envelope(&path).expect("load"), envelope);
+        assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 1);
+    }
+
+    #[test]
+    fn save_replaces_existing_vault_with_a_complete_envelope() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.nqpw");
+        let original = encrypted_fixture();
+        let replacement = encrypted_fixture();
+        save_envelope(&path, &original).expect("initial save");
+        save_envelope(&path, &replacement).expect("atomic replacement");
+        assert_eq!(
+            load_envelope(&path).expect("replacement is complete"),
+            replacement
+        );
         assert_eq!(fs::read_dir(dir.path()).expect("list dir").count(), 1);
     }
 

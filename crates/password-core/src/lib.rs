@@ -315,6 +315,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn writes_the_canonical_v1_header_encoding() {
+        let envelope = seal_payload(b"master password", b"payload").expect("seal");
+        assert_eq!(&envelope[0..4], b"NQPW");
+        assert_eq!(envelope[4], 1);
+        assert_eq!(envelope[5], 1);
+        assert_eq!(envelope[6], 1);
+        assert_eq!(envelope[7], 0);
+        assert_eq!(
+            u32::from_be_bytes(envelope[8..12].try_into().unwrap()),
+            DEFAULT_MEMORY_KIB
+        );
+        assert_eq!(
+            u32::from_be_bytes(envelope[12..16].try_into().unwrap()),
+            DEFAULT_ITERATIONS
+        );
+        assert_eq!(envelope[16], DEFAULT_PARALLELISM);
+        assert_eq!(envelope[17], KEY_LEN as u8);
+        assert_eq!(envelope.len(), HEADER_LEN + b"payload".len() + TAG_LEN);
+        assert_eq!(
+            u64::from_be_bytes(envelope[58..66].try_into().unwrap()),
+            (b"payload".len() + TAG_LEN) as u64
+        );
+    }
+
+    #[test]
+    fn empty_payload_is_a_valid_authenticated_envelope() {
+        let envelope = seal_payload(b"master password", b"").expect("seal empty payload");
+        let plaintext = open_payload(b"master password", &envelope).expect("open empty payload");
+        assert!(plaintext.is_empty());
+    }
+
+    #[test]
     fn round_trip_authenticates_payload() {
         let password = b"correct horse battery staple";
         let plaintext = b"serialized credential vault payload";

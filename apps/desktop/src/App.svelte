@@ -178,7 +178,7 @@
       await invoke("vault_change_master_password", { newMasterPassword });
       vaultMessage = "Master password changed successfully.";
     } catch {
-      vaultMessage = "The master password could not be changed. The previous password remains active.";
+      vaultMessage = "The master password change could not be confirmed. If the save result was uncertain, the vault was locked; reopen it with the old or new password.";
       vaultMessageError = true;
     } finally {
       newMasterPassword = "";

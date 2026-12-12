@@ -14,11 +14,11 @@
     "windows": [
       {
         "title": "NEXUS-Q Password",
-        "width": 1440,
-        "height": 940,
-        "minWidth": 980,
-        "minHeight": 680,
-        "resizable": true
+        "width": 500,
+        "height": 640,
+        "minWidth": 500,
+        "minHeight": 640,
+        "resizable": false
       }
     ],
     "security": {

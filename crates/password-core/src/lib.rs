@@ -403,7 +403,9 @@ mod tests {
     }
 }
 
+mod credential;
 pub mod password_generator;
+pub use credential::{CredentialError, CredentialRecord, VaultDocument, generate_credential_id};
 pub use password_generator::{PasswordGeneratorError, PasswordPolicy, generate_password};
 
 #[cfg(test)]

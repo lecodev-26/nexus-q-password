@@ -1,9 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { isLocale, localeNames, translate, type Locale } from "./lib/i18n";
 
   type Page = "overview" | "passwords" | "generator" | "backups" | "settings";
+  type CredentialRecord = {
+    id: string; title: string; username: string; password: string; url: string;
+    notes: string; category: string; tags: string[]; favorite: boolean;
+    created_at: number; updated_at: number;
+  };
   let page: Page = "overview";
+  let locale: Locale = "en";
   let dark = false;
   let generatorLength = 24;
   let includeLowercase = true;
@@ -26,6 +34,21 @@
   let autoLockMinutes = 5;
   let autoLockMessage = "";
   let lastActivityPing = 0;
+  let credentials: CredentialRecord[] = [];
+  let credentialSearch = "";
+  let credentialBusy = false;
+  let credentialMessage = "";
+  let credentialMessageError = false;
+  let editingCredentialId = "";
+  let credentialTitle = "";
+  let credentialUsername = "";
+  let credentialPassword = "";
+  let credentialUrl = "";
+  let credentialNotes = "";
+  let credentialCategory = "";
+  let credentialTags = "";
+  let credentialFavorite = false;
+  let revealedCredentialIds: string[] = [];
 
   const navigation: { id: Page; icon: string; label: string }[] = [
     { id: "overview", icon: "◫", label: "Overview" },
@@ -35,6 +58,14 @@
   ];
 
   $: hasCharacterClass = includeLowercase || includeUppercase || includeDigits || includeSymbols;
+  $: t = (key: string) => translate(locale, key);
+
+  function changeLocale(value: string): void {
+    if (!isLocale(value)) return;
+    locale = value;
+    document.documentElement.lang = value;
+    localStorage.setItem("nexus-q-password-language", value);
+  }
 
   function applyTheme(value: boolean): void {
     dark = value;
@@ -65,7 +96,7 @@
         symbols: includeSymbols,
       });
     } catch {
-      generatorMessage = "The password could not be generated. Check the selected options and try again.";
+      generatorMessage = t("The password could not be generated. Check the selected options and try again.");
     } finally {
       generatorBusy = false;
     }
@@ -76,8 +107,9 @@
     try {
       vaultExists = await invoke<boolean>("vault_exists");
       vaultUnlocked = await invoke<boolean>("vault_is_unlocked");
+      if (!vaultUnlocked) clearCredentialState();
     } catch {
-      vaultMessage = "The vault status could not be read. Restart the application and try again.";
+      vaultMessage = t("The vault status could not be read. Restart the application and try again.");
       vaultMessageError = true;
     } finally {
       vaultLoading = false;
@@ -88,9 +120,9 @@
     try {
       await invoke("vault_set_idle_timeout", { seconds: autoLockMinutes * 60 });
       localStorage.setItem("nexus-q-password-auto-lock", String(autoLockMinutes));
-      autoLockMessage = `The vault will lock after ${autoLockMinutes} minutes without activity.`;
+      autoLockMessage = t("The vault will lock after {minutes} minutes without activity.").replace("{minutes}", String(autoLockMinutes));
     } catch {
-      autoLockMessage = "The automatic-lock interval could not be updated.";
+      autoLockMessage = t("The automatic-lock interval could not be updated.");
     }
   }
 
@@ -99,12 +131,12 @@
     vaultMessage = "";
     vaultMessageError = false;
     if (masterPassword.length < 12) {
-      vaultMessage = "Use a master password with at least 12 characters.";
+      vaultMessage = t("Use a master password with at least 12 characters.");
       vaultMessageError = true;
       return;
     }
     if (masterPassword !== confirmMasterPassword) {
-      vaultMessage = "The master passwords do not match.";
+      vaultMessage = t("The master passwords do not match.");
       vaultMessageError = true;
       return;
     }
@@ -114,9 +146,10 @@
       masterPassword = "";
       confirmMasterPassword = "";
       await refreshVaultStatus();
-      vaultMessage = "Your encrypted vault has been created and is unlocked on this device.";
+      await refreshCredentials();
+      vaultMessage = t("Your encrypted vault has been created and is unlocked on this device.");
     } catch {
-      vaultMessage = "The vault could not be created. Check available storage and try again.";
+      vaultMessage = t("The vault could not be created. Check available storage and try again.");
       vaultMessageError = true;
     } finally {
       masterPassword = "";
@@ -133,9 +166,10 @@
     try {
       await invoke("vault_unlock", { masterPassword });
       await refreshVaultStatus();
-      vaultMessage = "Vault unlocked. The derived encryption key is held in protected memory for this session.";
+      await refreshCredentials();
+      vaultMessage = t("Vault unlocked. The derived encryption key is held in protected memory for this session.");
     } catch {
-      vaultMessage = "Unable to unlock the vault. Check the master password and try again.";
+      vaultMessage = t("Unable to unlock the vault. Check the master password and try again.");
       vaultMessageError = true;
     } finally {
       masterPassword = "";
@@ -149,10 +183,11 @@
     vaultMessageError = false;
     try {
       await invoke("vault_lock");
+      clearCredentialState();
       await refreshVaultStatus();
-      vaultMessage = "Vault locked. The active encryption key has been discarded.";
+      vaultMessage = t("Vault locked. The active encryption key and displayed credential data have been cleared.");
     } catch {
-      vaultMessage = "The vault could not be locked. Please try again.";
+      vaultMessage = t("The vault could not be locked. Please try again.");
       vaultMessageError = true;
     } finally {
       vaultBusy = false;
@@ -164,21 +199,21 @@
     vaultMessage = "";
     vaultMessageError = false;
     if (newMasterPassword.length < 12) {
-      vaultMessage = "Use a new master password with at least 12 characters.";
+      vaultMessage = t("Use a new master password with at least 12 characters.");
       vaultMessageError = true;
       return;
     }
     if (newMasterPassword !== confirmNewMasterPassword) {
-      vaultMessage = "The new master passwords do not match.";
+      vaultMessage = t("The new master passwords do not match.");
       vaultMessageError = true;
       return;
     }
     vaultBusy = true;
     try {
       await invoke("vault_change_master_password", { newMasterPassword });
-      vaultMessage = "Master password changed successfully.";
+      vaultMessage = t("Master password changed successfully.");
     } catch {
-      vaultMessage = "The master password change could not be confirmed. If the save result was uncertain, the vault was locked; reopen it with the old or new password.";
+      vaultMessage = t("The master password change could not be confirmed. If the save result was uncertain, the vault was locked; reopen it with the old or new password.");
       vaultMessageError = true;
     } finally {
       newMasterPassword = "";
@@ -187,17 +222,153 @@
     }
   }
 
+  function clearCredentialForm(): void {
+    editingCredentialId = "";
+    credentialTitle = "";
+    credentialUsername = "";
+    credentialPassword = "";
+    credentialUrl = "";
+    credentialNotes = "";
+    credentialCategory = "";
+    credentialTags = "";
+    credentialFavorite = false;
+  }
+
+  function clearCredentialState(): void {
+    credentials = [];
+    credentialSearch = "";
+    revealedCredentialIds = [];
+    clearCredentialForm();
+  }
+
+  async function refreshCredentials(): Promise<void> {
+    if (!vaultUnlocked) { clearCredentialState(); return; }
+    credentialBusy = true;
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credentials_list", { search: credentialSearch });
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = t("Credentials could not be loaded. The vault may have locked; unlock it and try again.");
+      credentialMessageError = true;
+      credentials = [];
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  function editCredential(item: CredentialRecord): void {
+    editingCredentialId = item.id;
+    credentialTitle = item.title;
+    credentialUsername = item.username;
+    credentialPassword = item.password;
+    credentialUrl = item.url;
+    credentialNotes = item.notes;
+    credentialCategory = item.category;
+    credentialTags = item.tags.join(", ");
+    credentialFavorite = item.favorite;
+    credentialMessage = "";
+  }
+
+  async function saveCredential(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!vaultUnlocked || !credentialTitle.trim()) return;
+    credentialBusy = true;
+    credentialMessage = "";
+    credentialMessageError = false;
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credential_save", {
+        record: {
+          id: editingCredentialId,
+          title: credentialTitle,
+          username: credentialUsername,
+          password: credentialPassword,
+          url: credentialUrl,
+          notes: credentialNotes,
+          category: credentialCategory,
+          tags: credentialTags.split(",").map((tag) => tag.trim()).filter(Boolean),
+          favorite: credentialFavorite,
+          created_at: 0,
+          updated_at: 0,
+        },
+      });
+      credentialSearch = "";
+      clearCredentialForm();
+      credentialMessage = t("Credential saved in the encrypted vault.");
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = t("Credential could not be saved. If the save result was uncertain, the vault was locked; reopen it before continuing.");
+      credentialMessageError = true;
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  async function deleteCredential(id: string): Promise<void> {
+    if (!vaultUnlocked || !window.confirm(t("Delete this credential permanently from the vault?"))) return;
+    credentialBusy = true;
+    credentialMessage = "";
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credential_delete", { id });
+      if (editingCredentialId === id) clearCredentialForm();
+      revealedCredentialIds = revealedCredentialIds.filter((item) => item !== id);
+      credentialMessage = t("Credential deleted from the encrypted vault.");
+      credentialMessageError = false;
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = t("Credential could not be deleted. Reopen the vault if the save outcome was uncertain.");
+      credentialMessageError = true;
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  async function toggleFavorite(item: CredentialRecord): Promise<void> {
+    if (credentialBusy) return;
+    credentialBusy = true;
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credential_save", {
+        record: { ...item, favorite: !item.favorite },
+      });
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = t("Favorite status could not be saved.");
+      credentialMessageError = true;
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  function toggleCredentialReveal(id: string): void {
+    revealedCredentialIds = revealedCredentialIds.includes(id)
+      ? revealedCredentialIds.filter((item) => item !== id)
+      : [...revealedCredentialIds, id];
+  }
+
   async function copyGeneratedPassword(): Promise<void> {
     if (!generatedPassword) return;
     try {
       await navigator.clipboard.writeText(generatedPassword);
-      generatorMessage = "Copied to clipboard. Clear it manually when you are finished.";
+      generatorMessage = t("Copied to clipboard. Clear it manually when you are finished.");
     } catch {
-      generatorMessage = "Clipboard access is unavailable. Select and copy the password manually.";
+      generatorMessage = t("Clipboard access is unavailable. Select and copy the password manually.");
     }
   }
 
   onMount(() => {
+    let unlistenVaultLocked: (() => void) | undefined;
+    void listen("vault-locked", () => {
+      vaultUnlocked = false;
+      masterPassword = "";
+      confirmMasterPassword = "";
+      newMasterPassword = "";
+      confirmNewMasterPassword = "";
+      clearCredentialState();
+      vaultMessage = t("Vault locked. Displayed credential data has been cleared.");
+      vaultMessageError = false;
+    }).then((unlisten) => { unlistenVaultLocked = unlisten; });
+
+    const savedLocale = localStorage.getItem("nexus-q-password-language") ?? "en";
+    changeLocale(isLocale(savedLocale) ? savedLocale : "en");
     applyTheme(localStorage.getItem("nexus-q-password-theme") === "dark");
     const savedInterval = Number(localStorage.getItem("nexus-q-password-auto-lock") ?? "5");
     autoLockMinutes = [1, 5, 10, 15, 30].includes(savedInterval) ? savedInterval : 5;
@@ -222,7 +393,8 @@
             confirmMasterPassword = "";
             newMasterPassword = "";
             confirmNewMasterPassword = "";
-            vaultMessage = "Vault locked automatically after inactivity.";
+            clearCredentialState();
+            vaultMessage = t("Vault locked automatically after inactivity.");
             vaultMessageError = false;
           }
         }
@@ -231,6 +403,7 @@
       }
     }, 2000);
     return () => {
+      unlistenVaultLocked?.();
       activityEvents.forEach((event) => window.removeEventListener(event, reportActivity));
       window.clearInterval(statusTimer);
     };
@@ -243,143 +416,191 @@
 
 <div class="app-layout">
   <aside class="sidebar">
-    <a class="side-brand" href="#overview" onclick={() => navigate("overview")}>
-      <img src="/assets/nexus-q-mark.png" alt="NEXUS-Q" />
-      <span><b>NEXUS-Q <strong>Password</strong></b><small>LOCAL CREDENTIAL VAULT</small></span>
-    </a>
+    <div class="side-brand">
+      <a class="side-brand-link" href="#overview" onclick={() => navigate("overview")}>
+        <img src="/assets/nexus-q-mark.png" alt="NEXUS-Q" />
+        <span><b>NEXUS-Q <strong>Password</strong></b><small>{t("LOCAL CREDENTIAL VAULT")}</small></span>
+      </a>
+      <button class="icon-button brand-theme-toggle" type="button" onclick={() => applyTheme(!dark)} aria-label={dark ? t("Switch to light theme") : t("Switch to dark theme")} title={dark ? t("Switch to light theme") : t("Switch to dark theme")}>{dark ? "☼" : "◐"}</button>
+    </div>
 
-    <div class="side-label">WORKSPACE</div>
-    <nav class="side-nav" aria-label="Main navigation">
+    <div class="side-label">{t("WORKSPACE")}</div>
+    <nav class="side-nav" aria-label={t("Main navigation")}>
       {#each navigation as item}
         <button class:active={page === item.id} class="nav-item" onclick={() => navigate(item.id)} aria-current={page === item.id ? "page" : undefined}>
-          <span class="nav-icon">{item.icon}</span><span class="nav-label">{item.label}</span>
+          <span class="nav-icon">{item.icon}</span><span class="nav-label">{t(item.label)}</span>
         </button>
       {/each}
     </nav>
 
     <div class="sidebar-spacer"></div>
-    <nav class="side-nav settings-nav" aria-label="Settings">
+    <nav class="side-nav settings-nav" aria-label={t("Settings")}>
       <button class:active={page === "settings"} class="nav-item" onclick={() => navigate("settings")}>
-        <span class="nav-icon">⚙</span><span class="nav-label">Settings</span>
+        <span class="nav-icon">⚙</span><span class="nav-label">{t("Settings")}</span>
       </button>
     </nav>
     <div class="vault-status" class:unlocked={vaultUnlocked}>
-      <i></i><span><b>{vaultUnlocked ? "Vault unlocked" : vaultExists ? "Vault locked" : "Vault not created"}</b><small>Local storage · {vaultUnlocked ? "session active" : "locked"}</small></span>
+      <i></i><span><b>{vaultUnlocked ? t("Vault unlocked") : vaultExists ? t("Vault locked") : t("Vault not created")}</b><small>{t("Local storage")} · {vaultUnlocked ? t("session active") : t("locked")}</small></span>
     </div>
-    <div class="version">VERSION 0.1.0 · DEVELOPMENT</div>
+    <div class="version">{t("VERSION 0.1.0 · DEVELOPMENT")}</div>
   </aside>
 
   <main class="main-area">
     <header class="topbar">
       <div>
-        <p class="eyebrow">NEXUS-Q / PASSWORD</p>
-        <h1>{navigation.find((item) => item.id === page)?.label ?? "Settings"}</h1>
+        <p class="eyebrow">{t("NEXUS-Q / PASSWORD")}</p>
+        <h1>{t(navigation.find((item) => item.id === page)?.label ?? "Settings")}</h1>
       </div>
       <div class="top-actions">
-        <span class="status-pill">LOCAL-FIRST · OFFLINE</span>
-        <button class="icon-button" onclick={() => applyTheme(!dark)} aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}>{dark ? "☼" : "◐"}</button>
+        <span class="status-pill">{t("LOCAL-FIRST · OFFLINE")}</span>
+        <label class="sr-only" for="language-select">{t("Language")}</label>
+        <select id="language-select" class="language-select" aria-label={t("Language")} value={locale} onchange={(event) => changeLocale(event.currentTarget.value)}>
+          {#each Object.entries(localeNames) as [code, label]}<option value={code}>{label}</option>{/each}
+        </select>
       </div>
     </header>
 
     {#if page === "overview"}
       <section class="content">
         <div class="hero-card overview-hero">
-          <p class="eyebrow">PRIVATE BY DESIGN</p>
-          <h2>Your credentials.<br /><span>Under your control.</span></h2>
-          <p class="muted">A local password vault designed around privacy, authenticated encryption, and control that stays on your device.</p>
-          <div class="meta-row"><span><b>01</b> Local encrypted vault</span><span><b>02</b> Master-password protection</span><span><b>03</b> No cloud account</span></div>
+          <p class="eyebrow">{t("PRIVATE BY DESIGN")}</p>
+          <h2>{t("Your credentials.")}<br /><span>{t("Under your control.")}</span></h2>
+          <p class="muted">{t("A local password vault designed around privacy, authenticated encryption, and control that stays on your device.")}</p>
+          <div class="meta-row"><span><b>{t("01")}</b>{t(" Local encrypted vault")}</span><span><b>{t("02")}</b>{t(" Master-password protection")}</span><span><b>{t("03")}</b>{t(" No cloud account")}</span></div>
         </div>
         <div class="action-grid">
           <button class="action-card" onclick={() => navigate("passwords")}>
-            <span class="feature-icon">▤</span><h3>Credential vault</h3><p>Store, organize, search, and manage your credentials in an encrypted local vault.</p>
+            <span class="feature-icon">▤</span><h3>{t("Credential vault")}</h3><p>{t("Store, organize, search, and manage your credentials in an encrypted local vault.")}</p>
           </button>
           <button class="action-card" onclick={() => navigate("generator")}>
-            <span class="feature-icon">✳</span><h3>Password generator</h3><p>Create strong, cryptographically random passwords with configurable rules.</p>
+            <span class="feature-icon">✳</span><h3>{t("Password generator")}</h3><p>{t("Create strong, cryptographically random passwords with configurable rules.")}</p>
           </button>
         </div>
-        <div class="notice"><b>Development build</b><p>The security architecture and application shell are being established. Do not store real credentials in this development version.</p></div>
+        <div class="notice"><b>{t("Development build")}</b><p>{t("The security architecture and application shell are being established. Do not store real credentials in this development version.")}</p></div>
       </section>
     {:else if page === "passwords"}
       <section class="content">
-        <div class="hero-card"><p class="eyebrow">YOUR LOCAL VAULT</p><h2>Credential vault</h2><p class="muted">Create or unlock your encrypted local vault. Credential storage remains disabled until its encrypted record layer is complete.</p></div>
+        <div class="hero-card"><p class="eyebrow">{t("YOUR LOCAL VAULT")}</p><h2>{t("Credential vault")}</h2><p class="muted">{t("Credentials, categories, tags and favorites are serialized as one versioned document and stored only inside the authenticated encrypted vault.")}</p></div>
         {#if vaultLoading}
-          <div class="empty-state"><h3>Checking vault status…</h3><p class="muted">Reading the local vault state securely.</p></div>
-        {:else if vaultUnlocked}
-          <div class="vault-panel">
-            <div class="vault-panel-heading"><span class="feature-icon">◈</span><div><h3>Vault is unlocked</h3><p class="muted">Your session is active. The master password is not retained.</p></div></div>
-            <div class="session-details"><span>ENCRYPTED CONTAINER</span><b>NQPW · Version 1</b><span>SESSION KEY</span><b>Protected in memory</b><span>CREDENTIAL RECORDS</span><b>Not enabled in this build</b></div>
-            <button class="secondary-action" type="button" onclick={lockVault} disabled={vaultBusy}>Lock vault</button>
-          </div>
-          <div class="vault-panel password-change-panel">
-            <p class="eyebrow">ACCOUNT SECURITY</p><h3>Change master password</h3><p class="muted">The new encrypted container is saved before the active session key is rotated.</p>
-            <form class="vault-form" onsubmit={changeMasterPassword}>
-              <label for="new-master-password">New master password</label><input id="new-master-password" type="password" bind:value={newMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
-              <label for="confirm-new-master-password">Confirm new master password</label><input id="confirm-new-master-password" type="password" bind:value={confirmNewMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
-              <button class="primary-action" type="submit" disabled={vaultBusy}>Change master password</button>
-            </form>
-          </div>
-        {:else if vaultExists}
-          <div class="vault-panel">
-            <div class="vault-panel-heading"><span class="feature-icon">▣</span><div><h3>Unlock your vault</h3><p class="muted">Enter your master password to authenticate and open the local encrypted container.</p></div></div>
-            <form class="vault-form" onsubmit={unlockVault}>
-              <label for="master-password">Master password</label><input id="master-password" type="password" bind:value={masterPassword} maxlength="1024" autocomplete="current-password" required />
-              <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword}>{vaultBusy ? "Unlocking…" : "Unlock vault"}</button>
-            </form>
-          </div>
+          <div class="empty-state"><h3>{t("Checking vault status…")}</h3><p class="muted">{t("Reading the local vault state securely.")}</p></div>
+        {:else if !vaultUnlocked}
+          {#if vaultExists}
+            <div class="vault-panel">
+              <div class="vault-panel-heading"><span class="feature-icon">▣</span><div><h3>{t("Unlock your vault")}</h3><p class="muted">{t("Enter your master password to access encrypted credentials.")}</p></div></div>
+              <form class="vault-form" onsubmit={unlockVault}>
+                <label for="master-password">{t("Master password")}</label><input id="master-password" type="password" bind:value={masterPassword} maxlength="1024" autocomplete="current-password" required />
+                <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword}>{vaultBusy ? t("Unlocking…") : t("Unlock vault")}</button>
+              </form>
+            </div>
+          {:else}
+            <div class="vault-panel">
+              <div class="vault-panel-heading"><span class="feature-icon">＋</span><div><h3>{t("Create your encrypted vault")}</h3><p class="muted">{t("Choose a strong master password. It cannot be recovered if you forget it.")}</p></div></div>
+              <form class="vault-form" onsubmit={createVault}>
+                <label for="create-master-password">{t("Master password")}</label><input id="create-master-password" type="password" bind:value={masterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
+                <label for="confirm-master-password">{t("Confirm master password")}</label><input id="confirm-master-password" type="password" bind:value={confirmMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
+                <p class="form-hint">{t("Use at least 12 characters. A longer unique passphrase is recommended.")}</p>
+                <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword || !confirmMasterPassword}>{vaultBusy ? t("Creating vault…") : t("Create encrypted vault")}</button>
+              </form>
+            </div>
+          {/if}
         {:else}
-          <div class="vault-panel">
-            <div class="vault-panel-heading"><span class="feature-icon">＋</span><div><h3>Create your encrypted vault</h3><p class="muted">Choose a strong master password. It cannot be recovered if you forget it.</p></div></div>
-            <form class="vault-form" onsubmit={createVault}>
-              <label for="create-master-password">Master password</label><input id="create-master-password" type="password" bind:value={masterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
-              <label for="confirm-master-password">Confirm master password</label><input id="confirm-master-password" type="password" bind:value={confirmMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
-              <p class="form-hint">Use at least 12 characters. A longer unique passphrase is recommended.</p>
-              <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword || !confirmMasterPassword}>{vaultBusy ? "Creating vault…" : "Create encrypted vault"}</button>
+          <div class="credential-toolbar">
+            <form class="credential-search" onsubmit={(event) => { event.preventDefault(); void refreshCredentials(); }}>
+              <label class="sr-only" for="credential-search">{t("Search credentials")}</label>
+              <input id="credential-search" type="search" bind:value={credentialSearch} placeholder={t("Search title, username, URL, notes, category or tag")} />
+              <button class="secondary-action" type="submit" disabled={credentialBusy}>{t("Search")}</button>
+            </form>
+            <button class="secondary-action" type="button" onclick={() => { clearCredentialForm(); credentialMessage = ""; }}>{t("New credential")}</button>
+            <button class="secondary-action danger-action" type="button" onclick={lockVault} disabled={vaultBusy}>{t("Lock vault")}</button>
+          </div>
+          <div class="credential-layout">
+            <div class="credential-list-panel">
+              <div class="section-heading"><div><h3>{t("Saved credentials")}</h3><p class="muted">{credentials.length} {t("shown · encrypted at rest")}</p></div></div>
+              {#if credentialBusy}
+                <div class="empty-state"><p class="muted">{t("Working with encrypted vault…")}</p></div>
+              {:else if credentials.length === 0}
+                <div class="empty-state"><h3>{t("No credentials found")}</h3><p class="muted">{t("Create your first credential or adjust the search.")}</p></div>
+              {:else}
+                <div class="credential-list">
+                  {#each credentials as item (item.id)}
+                    <article class="credential-card">
+                      <div class="credential-card-top"><div><h4>{item.title}</h4><p>{item.username || t("No username")}</p></div><button class="favorite-button" type="button" aria-label={item.favorite ? t("Remove favorite") : t("Add favorite")} aria-pressed={item.favorite} onclick={() => void toggleFavorite(item)} disabled={credentialBusy}>{item.favorite ? "★" : "☆"}</button></div>
+                      <div class="credential-meta">{#if item.category}<span>{item.category}</span>{/if}{#each item.tags as tag}<span>#{tag}</span>{/each}</div>
+                      <div class="credential-secret"><code>{revealedCredentialIds.includes(item.id) ? item.password : "••••••••••••"}</code><button class="secondary-action" type="button" onclick={() => toggleCredentialReveal(item.id)}>{revealedCredentialIds.includes(item.id) ? t("Hide") : t("Reveal")}</button></div>
+                      {#if item.url}<a class="credential-url" href={item.url} target="_blank" rel="noreferrer">{item.url}</a>{/if}
+                      <div class="credential-actions"><button class="secondary-action" type="button" onclick={() => editCredential(item)} disabled={credentialBusy}>{t("Edit")}</button><button class="secondary-action danger-action" type="button" onclick={() => void deleteCredential(item.id)} disabled={credentialBusy}>{t("Delete")}</button></div>
+                    </article>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+            <div class="credential-editor">
+              <p class="eyebrow">{editingCredentialId ? t("EDIT ENTRY") : t("NEW ENTRY")}</p><h3>{editingCredentialId ? t("Edit credential") : t("Add credential")}</h3>
+              <form class="credential-form" onsubmit={saveCredential}>
+                <label for="credential-title">{t("Title *")}</label><input id="credential-title" bind:value={credentialTitle} maxlength="120" required />
+                <label for="credential-username">{t("Username / email")}</label><input id="credential-username" bind:value={credentialUsername} maxlength="512" autocomplete="off" />
+                <label for="credential-password">{t("Password")}</label><input id="credential-password" type="password" bind:value={credentialPassword} maxlength="4096" autocomplete="new-password" />
+                <label for="credential-url">{t("Website URL")}</label><input id="credential-url" type="url" bind:value={credentialUrl} maxlength="2048" placeholder="https://" />
+                <label for="credential-category">{t("Category")}</label><input id="credential-category" bind:value={credentialCategory} maxlength="64" placeholder={t("Personal, Work, Finance…")} />
+                <label for="credential-tags">{t("Tags")}</label><input id="credential-tags" bind:value={credentialTags} placeholder={t("Comma-separated tags")} />
+                <label for="credential-notes">{t("Notes")}</label><textarea id="credential-notes" bind:value={credentialNotes} maxlength="8192" rows="3"></textarea>
+                <label class="credential-favorite"><input type="checkbox" bind:checked={credentialFavorite} /> {t("Favorite")}</label>
+                <div class="credential-form-actions"><button class="primary-action" type="submit" disabled={credentialBusy || !credentialTitle.trim()}>{credentialBusy ? t("Saving…") : t("Save encrypted credential")}</button>{#if editingCredentialId}<button class="secondary-action" type="button" onclick={clearCredentialForm}>{t("Cancel")}</button>{/if}</div>
+              </form>
+            </div>
+          </div>
+          {#if credentialMessage}<p class="vault-message" class:error={credentialMessageError} aria-live="polite">{credentialMessage}</p>{/if}
+          <div class="vault-panel password-change-panel">
+            <p class="eyebrow">{t("ACCOUNT SECURITY")}</p><h3>{t("Change master password")}</h3><p class="muted">{t("All credential records are re-encrypted when the master password changes.")}</p>
+            <form class="vault-form" onsubmit={changeMasterPassword}>
+              <label for="new-master-password">{t("New master password")}</label><input id="new-master-password" type="password" bind:value={newMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
+              <label for="confirm-new-master-password">{t("Confirm new master password")}</label><input id="confirm-new-master-password" type="password" bind:value={confirmNewMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
+              <button class="primary-action" type="submit" disabled={vaultBusy}>{t("Change master password")}</button>
             </form>
           </div>
         {/if}
         {#if vaultMessage}<p class="vault-message" class:error={vaultMessageError} aria-live="polite">{vaultMessage}</p>{/if}
-        <div class="notice"><b>Credential storage is not enabled</b><p>This build currently verifies vault creation, authentication, and session locking only. Do not treat it as ready for real credentials.</p></div>
       </section>
     {:else if page === "generator"}
       <section class="content">
-        <div class="hero-card"><p class="eyebrow">CRYPTOGRAPHIC RANDOMNESS</p><h2>Password generator</h2><p class="muted">Generate strong passwords using the operating system's cryptographically secure random source. Character selection avoids modulo bias and guarantees every selected class appears at least once.</p></div>
+        <div class="hero-card"><p class="eyebrow">{t("CRYPTOGRAPHIC RANDOMNESS")}</p><h2>{t("Password generator")}</h2><p class="muted">{t("Generate strong passwords using the operating system's cryptographically secure random source. Character selection avoids modulo bias and guarantees every selected class appears at least once.")}</p></div>
         <div class="generator-card">
           <form onsubmit={generatePassword}>
-            <label for="generator-length">Password length</label>
-            <div class="length-control"><input id="generator-length" type="number" min="8" max="128" bind:value={generatorLength} /><span>8–128 characters</span></div>
+            <label for="generator-length">{t("Password length")}</label>
+            <div class="length-control"><input id="generator-length" type="number" min="8" max="128" bind:value={generatorLength} /><span>{t("8–128 characters")}</span></div>
             <fieldset class="generator-options">
-              <legend>Include character types</legend>
-              <label><input type="checkbox" bind:checked={includeLowercase} /> Lowercase letters (a–z)</label>
-              <label><input type="checkbox" bind:checked={includeUppercase} /> Uppercase letters (A–Z)</label>
-              <label><input type="checkbox" bind:checked={includeDigits} /> Numbers (0–9)</label>
-              <label><input type="checkbox" bind:checked={includeSymbols} /> Symbols (!@#$…)</label>
+              <legend>{t("Include character types")}</legend>
+              <label><input type="checkbox" bind:checked={includeLowercase} /> {t("Lowercase letters (a–z)")}</label>
+              <label><input type="checkbox" bind:checked={includeUppercase} /> {t("Uppercase letters (A–Z)")}</label>
+              <label><input type="checkbox" bind:checked={includeDigits} /> {t("Numbers (0–9)")}</label>
+              <label><input type="checkbox" bind:checked={includeSymbols} /> {t("Symbols (!@#$…)")}</label>
             </fieldset>
-            <button class="primary-action" type="submit" disabled={generatorBusy || !hasCharacterClass || generatorLength < 8 || generatorLength > 128}>{generatorBusy ? "Generating…" : "Generate password"}</button>
+            <button class="primary-action" type="submit" disabled={generatorBusy || !hasCharacterClass || generatorLength < 8 || generatorLength > 128}>{generatorBusy ? t("Generating…") : t("Generate password")}</button>
           </form>
           {#if generatedPassword}
             <div class="generated-result">
-              <label for="generated-password">Generated password</label>
+              <label for="generated-password">{t("Generated password")}</label>
               <input id="generated-password" type="text" readonly value={generatedPassword} autocomplete="off" spellcheck="false" />
-              <button class="secondary-action" type="button" onclick={copyGeneratedPassword}>Copy password</button>
+              <button class="secondary-action" type="button" onclick={copyGeneratedPassword}>{t("Copy password")}</button>
             </div>
           {/if}
           {#if generatorMessage}<p class="generator-message" aria-live="polite">{generatorMessage}</p>{/if}
-          <p class="settings-note">Generated passwords are held temporarily in the application interface. Leaving this screen clears the displayed value. Clipboard contents are not automatically cleared yet.</p>
+          <p class="settings-note">{t("Generated passwords are held temporarily in the application interface. Leaving this screen clears the displayed value. Clipboard contents are not automatically cleared yet.")}</p>
         </div>
       </section>
     {:else if page === "backups"}
       <section class="content">
-        <div class="hero-card"><p class="eyebrow">RECOVERY & PORTABILITY</p><h2>Encrypted backups</h2><p class="muted">Backups will use an independent password, salt, key derivation parameters, and authenticated encryption.</p></div>
-        <div class="empty-state"><span class="feature-icon">◷</span><h3>Backup system in development</h3><p class="muted">Backup and restore will be enabled only after format and recovery tests pass.</p></div>
+        <div class="hero-card"><p class="eyebrow">{t("RECOVERY & PORTABILITY")}</p><h2>{t("Encrypted backups")}</h2><p class="muted">{t("Backups will use an independent password, salt, key derivation parameters, and authenticated encryption.")}</p></div>
+        <div class="empty-state"><span class="feature-icon">◷</span><h3>{t("Backup system in development")}</h3><p class="muted">{t("Backup and restore will be enabled only after format and recovery tests pass.")}</p></div>
       </section>
     {:else}
       <section class="content">
-        <div class="hero-card"><p class="eyebrow">PREFERENCES</p><h2>Settings</h2><p class="muted">Application preferences and security controls will be available here.</p></div>
-        <div class="setting-line"><div><b>Appearance</b><p class="muted">Choose the application theme.</p></div><button class="secondary-action" onclick={() => applyTheme(!dark)}>{dark ? "Dark" : "Light"}</button></div>
-        <div class="setting-line"><div><b>Automatic lock</b><p class="muted">Lock the vault after this period without keyboard, pointer, touch, or scroll activity.</p></div><select class="secondary-action" bind:value={autoLockMinutes} onchange={updateAutomaticLock} aria-label="Automatic lock interval"><option value={1}>1 minute</option><option value={5}>5 minutes</option><option value={10}>10 minutes</option><option value={15}>15 minutes</option><option value={30}>30 minutes</option></select></div>
+        <div class="hero-card"><p class="eyebrow">{t("PREFERENCES")}</p><h2>{t("Settings")}</h2><p class="muted">{t("Application preferences and security controls will be available here.")}</p></div>
+        <div class="setting-line"><div><b>{t("Appearance")}</b><p class="muted">{t("Choose the application theme.")}</p></div><button class="secondary-action" onclick={() => applyTheme(!dark)}>{dark ? t("Dark") : t("Light")}</button></div>
+        <div class="setting-line"><div><b>{t("Automatic lock")}</b><p class="muted">{t("Lock the vault after this period without keyboard, pointer, touch, or scroll activity.")}</p></div><select class="secondary-action" bind:value={autoLockMinutes} onchange={updateAutomaticLock} aria-label={t("Automatic lock interval")}><option value={1}>{t("1 minute")}</option><option value={5}>{t("5 minutes")}</option><option value={10}>{t("10 minutes")}</option><option value={15}>{t("15 minutes")}</option><option value={30}>{t("30 minutes")}</option></select></div>
         {#if autoLockMessage}<p class="settings-note" aria-live="polite">{autoLockMessage}</p>{/if}
-        <p class="settings-note">Automatic locking is enforced by the Rust backend, including while the application is idle. The selected interval is stored as a local application preference.</p>
-        <p class="settings-version">NEXUS-Q Password · 0.1.0 · Independent local-first application</p>
+        <p class="settings-note">{t("Automatic locking is enforced by the Rust backend, including while the application is idle. The selected interval is stored as a local application preference.")}</p>
+        <p class="settings-version">{t("NEXUS-Q Password · 0.1.0 · Independent local-first application")}</p>
       </section>
     {/if}
   </main>

@@ -61,3 +61,5 @@ This feature is a separate protocol design, not an extension of the password-vau
 - Unit, property, fuzz, and integration tests for serialization, KDF parameter validation, tampering, wrong passwords, truncation, oversized files, nonce freshness, atomic save, and backup restore.
 - No secret-bearing test fixtures committed to the repository.
 - CI runs formatting, linting, tests, frontend checks/build, and creates temporary platform artifacts only. No automatic release or deployment.
+
+Credential payload schema v1, validation limits, CRUD/search behavior, legacy empty-payload handling, and plaintext-memory controls are specified in [`docs/security/CREDENTIAL_RECORDS.md`](../security/CREDENTIAL_RECORDS.md).

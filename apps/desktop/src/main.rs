@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
@@ -120,8 +120,13 @@ fn vault_create(
         return Err("Vault is already unlocked.".into());
     }
     let password = Zeroizing::new(master_password.as_bytes().to_vec());
-    let (new_session, envelope) = nexus_q_password_core::VaultSession::create(&password, &[])
+    let initial_document = nexus_q_password_core::VaultDocument::default();
+    let initial_payload = initial_document
+        .to_plaintext()
         .map_err(|error| error.to_string())?;
+    let (new_session, envelope) =
+        nexus_q_password_core::VaultSession::create(&password, &initial_payload)
+            .map_err(|error| error.to_string())?;
     let path = vault_file_path(&app)?;
     nexus_q_password_core::create_envelope(path, &envelope).map_err(|error| error.to_string())?;
     runtime.session = Some(new_session);
@@ -146,9 +151,11 @@ fn vault_unlock(
     let path = vault_file_path(&app)?;
     let envelope = nexus_q_password_core::load_envelope(path).map_err(|error| error.to_string())?;
     let password = Zeroizing::new(master_password.as_bytes().to_vec());
-    let (new_session, _initial_payload) =
+    let (new_session, initial_payload) =
         nexus_q_password_core::VaultSession::unlock(&password, &envelope)
             .map_err(|error| error.to_string())?;
+    nexus_q_password_core::VaultDocument::from_plaintext(&initial_payload)
+        .map_err(|error| error.to_string())?;
     runtime.session = Some(new_session);
     runtime.last_activity = Some(Instant::now());
     Ok(())
@@ -264,6 +271,115 @@ fn vault_change_master_password(
     Ok(())
 }
 
+fn current_timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn load_credential_document(
+    app: &AppHandle,
+    runtime: &VaultRuntime,
+) -> Result<nexus_q_password_core::VaultDocument, String> {
+    let session = runtime
+        .session
+        .as_ref()
+        .ok_or_else(|| "Vault is locked.".to_string())?;
+    let path = vault_file_path(app)?;
+    let envelope = nexus_q_password_core::load_envelope(path).map_err(|error| error.to_string())?;
+    let plaintext = session.open(&envelope).map_err(|error| error.to_string())?;
+    nexus_q_password_core::VaultDocument::from_plaintext(&plaintext)
+        .map_err(|error| error.to_string())
+}
+
+fn persist_credential_document(
+    app: &AppHandle,
+    runtime: &mut VaultRuntime,
+    document: &nexus_q_password_core::VaultDocument,
+) -> Result<(), String> {
+    let plaintext = document.to_plaintext().map_err(|error| error.to_string())?;
+    let session = runtime
+        .session
+        .as_ref()
+        .ok_or_else(|| "Vault is locked.".to_string())?;
+    let envelope = session
+        .seal(&plaintext)
+        .map_err(|error| error.to_string())?;
+    let path = vault_file_path(app)?;
+    if let Err(error) = nexus_q_password_core::save_envelope(path, &envelope) {
+        if matches!(
+            error,
+            nexus_q_password_core::VaultStorageError::CommitOutcomeUncertain(_)
+        ) {
+            lock_after_uncertain_commit(runtime);
+            return Err("Vault save outcome is uncertain. The session was locked; reopen the vault to verify the committed file.".into());
+        }
+        return Err(error.to_string());
+    }
+    runtime.last_activity = Some(Instant::now());
+    Ok(())
+}
+
+#[tauri::command]
+fn vault_credentials_list(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    search: String,
+) -> Result<Vec<nexus_q_password_core::CredentialRecord>, String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    let document = load_credential_document(&app, &runtime)?;
+    let results = document
+        .search(&search)
+        .map_err(|error| error.to_string())?;
+    runtime.last_activity = Some(Instant::now());
+    Ok(results)
+}
+
+#[tauri::command]
+fn vault_credential_save(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    mut record: nexus_q_password_core::CredentialRecord,
+) -> Result<Vec<nexus_q_password_core::CredentialRecord>, String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    if record.id.is_empty() {
+        record.id =
+            nexus_q_password_core::generate_credential_id().map_err(|error| error.to_string())?;
+    }
+    let mut document = load_credential_document(&app, &runtime)?;
+    document
+        .upsert(record, current_timestamp())
+        .map_err(|error| error.to_string())?;
+    persist_credential_document(&app, &mut runtime, &document)?;
+    document.search("").map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn vault_credential_delete(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    id: String,
+) -> Result<Vec<nexus_q_password_core::CredentialRecord>, String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    let mut document = load_credential_document(&app, &runtime)?;
+    document.delete(&id).map_err(|error| error.to_string())?;
+    persist_credential_document(&app, &mut runtime, &document)?;
+    document.search("").map_err(|error| error.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(VaultState::default())
@@ -290,6 +406,9 @@ fn main() {
             vault_touch,
             vault_set_idle_timeout,
             vault_change_master_password,
+            vault_credentials_list,
+            vault_credential_save,
+            vault_credential_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXUS-Q Password");

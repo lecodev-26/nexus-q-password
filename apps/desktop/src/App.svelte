@@ -3,6 +3,11 @@
   import { invoke } from "@tauri-apps/api/core";
 
   type Page = "overview" | "passwords" | "generator" | "backups" | "settings";
+  type CredentialRecord = {
+    id: string; title: string; username: string; password: string; url: string;
+    notes: string; category: string; tags: string[]; favorite: boolean;
+    created_at: number; updated_at: number;
+  };
   let page: Page = "overview";
   let dark = false;
   let generatorLength = 24;
@@ -26,6 +31,21 @@
   let autoLockMinutes = 5;
   let autoLockMessage = "";
   let lastActivityPing = 0;
+  let credentials: CredentialRecord[] = [];
+  let credentialSearch = "";
+  let credentialBusy = false;
+  let credentialMessage = "";
+  let credentialMessageError = false;
+  let editingCredentialId = "";
+  let credentialTitle = "";
+  let credentialUsername = "";
+  let credentialPassword = "";
+  let credentialUrl = "";
+  let credentialNotes = "";
+  let credentialCategory = "";
+  let credentialTags = "";
+  let credentialFavorite = false;
+  let revealedCredentialIds: string[] = [];
 
   const navigation: { id: Page; icon: string; label: string }[] = [
     { id: "overview", icon: "◫", label: "Overview" },
@@ -76,6 +96,7 @@
     try {
       vaultExists = await invoke<boolean>("vault_exists");
       vaultUnlocked = await invoke<boolean>("vault_is_unlocked");
+      if (!vaultUnlocked) clearCredentialState();
     } catch {
       vaultMessage = "The vault status could not be read. Restart the application and try again.";
       vaultMessageError = true;
@@ -114,6 +135,7 @@
       masterPassword = "";
       confirmMasterPassword = "";
       await refreshVaultStatus();
+      await refreshCredentials();
       vaultMessage = "Your encrypted vault has been created and is unlocked on this device.";
     } catch {
       vaultMessage = "The vault could not be created. Check available storage and try again.";
@@ -133,6 +155,7 @@
     try {
       await invoke("vault_unlock", { masterPassword });
       await refreshVaultStatus();
+      await refreshCredentials();
       vaultMessage = "Vault unlocked. The derived encryption key is held in protected memory for this session.";
     } catch {
       vaultMessage = "Unable to unlock the vault. Check the master password and try again.";
@@ -149,8 +172,9 @@
     vaultMessageError = false;
     try {
       await invoke("vault_lock");
+      clearCredentialState();
       await refreshVaultStatus();
-      vaultMessage = "Vault locked. The active encryption key has been discarded.";
+      vaultMessage = "Vault locked. The active encryption key and displayed credential data have been cleared.";
     } catch {
       vaultMessage = "The vault could not be locked. Please try again.";
       vaultMessageError = true;
@@ -185,6 +209,128 @@
       confirmNewMasterPassword = "";
       vaultBusy = false;
     }
+  }
+
+  function clearCredentialForm(): void {
+    editingCredentialId = "";
+    credentialTitle = "";
+    credentialUsername = "";
+    credentialPassword = "";
+    credentialUrl = "";
+    credentialNotes = "";
+    credentialCategory = "";
+    credentialTags = "";
+    credentialFavorite = false;
+  }
+
+  function clearCredentialState(): void {
+    credentials = [];
+    credentialSearch = "";
+    revealedCredentialIds = [];
+    clearCredentialForm();
+  }
+
+  async function refreshCredentials(): Promise<void> {
+    if (!vaultUnlocked) { clearCredentialState(); return; }
+    credentialBusy = true;
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credentials_list", { search: credentialSearch });
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = "Credentials could not be loaded. The vault may have locked; unlock it and try again.";
+      credentialMessageError = true;
+      credentials = [];
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  function editCredential(item: CredentialRecord): void {
+    editingCredentialId = item.id;
+    credentialTitle = item.title;
+    credentialUsername = item.username;
+    credentialPassword = item.password;
+    credentialUrl = item.url;
+    credentialNotes = item.notes;
+    credentialCategory = item.category;
+    credentialTags = item.tags.join(", ");
+    credentialFavorite = item.favorite;
+    credentialMessage = "";
+  }
+
+  async function saveCredential(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!vaultUnlocked || !credentialTitle.trim()) return;
+    credentialBusy = true;
+    credentialMessage = "";
+    credentialMessageError = false;
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credential_save", {
+        record: {
+          id: editingCredentialId,
+          title: credentialTitle,
+          username: credentialUsername,
+          password: credentialPassword,
+          url: credentialUrl,
+          notes: credentialNotes,
+          category: credentialCategory,
+          tags: credentialTags.split(",").map((tag) => tag.trim()).filter(Boolean),
+          favorite: credentialFavorite,
+          created_at: 0,
+          updated_at: 0,
+        },
+      });
+      credentialSearch = "";
+      clearCredentialForm();
+      credentialMessage = "Credential saved in the encrypted vault.";
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = "Credential could not be saved. If the save result was uncertain, the vault was locked; reopen it before continuing.";
+      credentialMessageError = true;
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  async function deleteCredential(id: string): Promise<void> {
+    if (!vaultUnlocked || !window.confirm("Delete this credential permanently from the vault?")) return;
+    credentialBusy = true;
+    credentialMessage = "";
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credential_delete", { id });
+      if (editingCredentialId === id) clearCredentialForm();
+      revealedCredentialIds = revealedCredentialIds.filter((item) => item !== id);
+      credentialMessage = "Credential deleted from the encrypted vault.";
+      credentialMessageError = false;
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = "Credential could not be deleted. Reopen the vault if the save outcome was uncertain.";
+      credentialMessageError = true;
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  async function toggleFavorite(item: CredentialRecord): Promise<void> {
+    if (credentialBusy) return;
+    credentialBusy = true;
+    try {
+      credentials = await invoke<CredentialRecord[]>("vault_credential_save", {
+        record: { ...item, favorite: !item.favorite },
+      });
+    } catch {
+      await refreshVaultStatus();
+      credentialMessage = "Favorite status could not be saved.";
+      credentialMessageError = true;
+    } finally {
+      credentialBusy = false;
+    }
+  }
+
+  function toggleCredentialReveal(id: string): void {
+    revealedCredentialIds = revealedCredentialIds.includes(id)
+      ? revealedCredentialIds.filter((item) => item !== id)
+      : [...revealedCredentialIds, id];
   }
 
   async function copyGeneratedPassword(): Promise<void> {
@@ -222,6 +368,7 @@
             confirmMasterPassword = "";
             newMasterPassword = "";
             confirmNewMasterPassword = "";
+            clearCredentialState();
             vaultMessage = "Vault locked automatically after inactivity.";
             vaultMessageError = false;
           }
@@ -301,44 +448,86 @@
       </section>
     {:else if page === "passwords"}
       <section class="content">
-        <div class="hero-card"><p class="eyebrow">YOUR LOCAL VAULT</p><h2>Credential vault</h2><p class="muted">Create or unlock your encrypted local vault. Credential storage remains disabled until its encrypted record layer is complete.</p></div>
+        <div class="hero-card"><p class="eyebrow">YOUR LOCAL VAULT</p><h2>Credential vault</h2><p class="muted">Credentials, categories, tags and favorites are serialized as one versioned document and stored only inside the authenticated encrypted vault.</p></div>
         {#if vaultLoading}
           <div class="empty-state"><h3>Checking vault status…</h3><p class="muted">Reading the local vault state securely.</p></div>
-        {:else if vaultUnlocked}
-          <div class="vault-panel">
-            <div class="vault-panel-heading"><span class="feature-icon">◈</span><div><h3>Vault is unlocked</h3><p class="muted">Your session is active. The master password is not retained.</p></div></div>
-            <div class="session-details"><span>ENCRYPTED CONTAINER</span><b>NQPW · Version 1</b><span>SESSION KEY</span><b>Protected in memory</b><span>CREDENTIAL RECORDS</span><b>Not enabled in this build</b></div>
-            <button class="secondary-action" type="button" onclick={lockVault} disabled={vaultBusy}>Lock vault</button>
+        {:else if !vaultUnlocked}
+          {#if vaultExists}
+            <div class="vault-panel">
+              <div class="vault-panel-heading"><span class="feature-icon">▣</span><div><h3>Unlock your vault</h3><p class="muted">Enter your master password to access encrypted credentials.</p></div></div>
+              <form class="vault-form" onsubmit={unlockVault}>
+                <label for="master-password">Master password</label><input id="master-password" type="password" bind:value={masterPassword} maxlength="1024" autocomplete="current-password" required />
+                <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword}>{vaultBusy ? "Unlocking…" : "Unlock vault"}</button>
+              </form>
+            </div>
+          {:else}
+            <div class="vault-panel">
+              <div class="vault-panel-heading"><span class="feature-icon">＋</span><div><h3>Create your encrypted vault</h3><p class="muted">Choose a strong master password. It cannot be recovered if you forget it.</p></div></div>
+              <form class="vault-form" onsubmit={createVault}>
+                <label for="create-master-password">Master password</label><input id="create-master-password" type="password" bind:value={masterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
+                <label for="confirm-master-password">Confirm master password</label><input id="confirm-master-password" type="password" bind:value={confirmMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
+                <p class="form-hint">Use at least 12 characters. A longer unique passphrase is recommended.</p>
+                <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword || !confirmMasterPassword}>{vaultBusy ? "Creating vault…" : "Create encrypted vault"}</button>
+              </form>
+            </div>
+          {/if}
+        {:else}
+          <div class="credential-toolbar">
+            <form class="credential-search" onsubmit={(event) => { event.preventDefault(); void refreshCredentials(); }}>
+              <label class="sr-only" for="credential-search">Search credentials</label>
+              <input id="credential-search" type="search" bind:value={credentialSearch} placeholder="Search title, username, URL, notes, category or tag" />
+              <button class="secondary-action" type="submit" disabled={credentialBusy}>Search</button>
+            </form>
+            <button class="secondary-action" type="button" onclick={() => { clearCredentialForm(); credentialMessage = ""; }}>New credential</button>
+            <button class="secondary-action danger-action" type="button" onclick={lockVault} disabled={vaultBusy}>Lock vault</button>
           </div>
+          <div class="credential-layout">
+            <div class="credential-list-panel">
+              <div class="section-heading"><div><h3>Saved credentials</h3><p class="muted">{credentials.length} shown · encrypted at rest</p></div></div>
+              {#if credentialBusy}
+                <div class="empty-state"><p class="muted">Working with encrypted vault…</p></div>
+              {:else if credentials.length === 0}
+                <div class="empty-state"><h3>No credentials found</h3><p class="muted">Create your first credential or adjust the search.</p></div>
+              {:else}
+                <div class="credential-list">
+                  {#each credentials as item (item.id)}
+                    <article class="credential-card">
+                      <div class="credential-card-top"><div><h4>{item.title}</h4><p>{item.username || "No username"}</p></div><button class="favorite-button" type="button" aria-label={item.favorite ? "Remove favorite" : "Add favorite"} aria-pressed={item.favorite} onclick={() => void toggleFavorite(item)} disabled={credentialBusy}>{item.favorite ? "★" : "☆"}</button></div>
+                      <div class="credential-meta">{#if item.category}<span>{item.category}</span>{/if}{#each item.tags as tag}<span>#{tag}</span>{/each}</div>
+                      <div class="credential-secret"><code>{revealedCredentialIds.includes(item.id) ? item.password : "••••••••••••"}</code><button class="secondary-action" type="button" onclick={() => toggleCredentialReveal(item.id)}>{revealedCredentialIds.includes(item.id) ? "Hide" : "Reveal"}</button></div>
+                      {#if item.url}<a class="credential-url" href={item.url} target="_blank" rel="noreferrer">{item.url}</a>{/if}
+                      <div class="credential-actions"><button class="secondary-action" type="button" onclick={() => editCredential(item)} disabled={credentialBusy}>Edit</button><button class="secondary-action danger-action" type="button" onclick={() => void deleteCredential(item.id)} disabled={credentialBusy}>Delete</button></div>
+                    </article>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+            <div class="credential-editor">
+              <p class="eyebrow">{editingCredentialId ? "EDIT ENTRY" : "NEW ENTRY"}</p><h3>{editingCredentialId ? "Edit credential" : "Add credential"}</h3>
+              <form class="credential-form" onsubmit={saveCredential}>
+                <label for="credential-title">Title *</label><input id="credential-title" bind:value={credentialTitle} maxlength="120" required />
+                <label for="credential-username">Username / email</label><input id="credential-username" bind:value={credentialUsername} maxlength="512" autocomplete="off" />
+                <label for="credential-password">Password</label><input id="credential-password" type="password" bind:value={credentialPassword} maxlength="4096" autocomplete="new-password" />
+                <label for="credential-url">Website URL</label><input id="credential-url" type="url" bind:value={credentialUrl} maxlength="2048" placeholder="https://" />
+                <label for="credential-category">Category</label><input id="credential-category" bind:value={credentialCategory} maxlength="64" placeholder="Personal, Work, Finance…" />
+                <label for="credential-tags">Tags</label><input id="credential-tags" bind:value={credentialTags} placeholder="Comma-separated tags" />
+                <label for="credential-notes">Notes</label><textarea id="credential-notes" bind:value={credentialNotes} maxlength="8192" rows="3"></textarea>
+                <label class="credential-favorite"><input type="checkbox" bind:checked={credentialFavorite} /> Favorite</label>
+                <div class="credential-form-actions"><button class="primary-action" type="submit" disabled={credentialBusy || !credentialTitle.trim()}>{credentialBusy ? "Saving…" : "Save encrypted credential"}</button>{#if editingCredentialId}<button class="secondary-action" type="button" onclick={clearCredentialForm}>Cancel</button>{/if}</div>
+              </form>
+            </div>
+          </div>
+          {#if credentialMessage}<p class="vault-message" class:error={credentialMessageError} aria-live="polite">{credentialMessage}</p>{/if}
           <div class="vault-panel password-change-panel">
-            <p class="eyebrow">ACCOUNT SECURITY</p><h3>Change master password</h3><p class="muted">The new encrypted container is saved before the active session key is rotated.</p>
+            <p class="eyebrow">ACCOUNT SECURITY</p><h3>Change master password</h3><p class="muted">All credential records are re-encrypted when the master password changes.</p>
             <form class="vault-form" onsubmit={changeMasterPassword}>
               <label for="new-master-password">New master password</label><input id="new-master-password" type="password" bind:value={newMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
               <label for="confirm-new-master-password">Confirm new master password</label><input id="confirm-new-master-password" type="password" bind:value={confirmNewMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
               <button class="primary-action" type="submit" disabled={vaultBusy}>Change master password</button>
             </form>
           </div>
-        {:else if vaultExists}
-          <div class="vault-panel">
-            <div class="vault-panel-heading"><span class="feature-icon">▣</span><div><h3>Unlock your vault</h3><p class="muted">Enter your master password to authenticate and open the local encrypted container.</p></div></div>
-            <form class="vault-form" onsubmit={unlockVault}>
-              <label for="master-password">Master password</label><input id="master-password" type="password" bind:value={masterPassword} maxlength="1024" autocomplete="current-password" required />
-              <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword}>{vaultBusy ? "Unlocking…" : "Unlock vault"}</button>
-            </form>
-          </div>
-        {:else}
-          <div class="vault-panel">
-            <div class="vault-panel-heading"><span class="feature-icon">＋</span><div><h3>Create your encrypted vault</h3><p class="muted">Choose a strong master password. It cannot be recovered if you forget it.</p></div></div>
-            <form class="vault-form" onsubmit={createVault}>
-              <label for="create-master-password">Master password</label><input id="create-master-password" type="password" bind:value={masterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
-              <label for="confirm-master-password">Confirm master password</label><input id="confirm-master-password" type="password" bind:value={confirmMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
-              <p class="form-hint">Use at least 12 characters. A longer unique passphrase is recommended.</p>
-              <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword || !confirmMasterPassword}>{vaultBusy ? "Creating vault…" : "Create encrypted vault"}</button>
-            </form>
-          </div>
         {/if}
         {#if vaultMessage}<p class="vault-message" class:error={vaultMessageError} aria-live="polite">{vaultMessage}</p>{/if}
-        <div class="notice"><b>Credential storage is not enabled</b><p>This build currently verifies vault creation, authentication, and session locking only. Do not treat it as ready for real credentials.</p></div>
       </section>
     {:else if page === "generator"}
       <section class="content">

@@ -6,6 +6,7 @@ const LOWERCASE: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const UPPERCASE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"0123456789";
 const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.?";
+const AMBIGUOUS: &[u8] = b"Il1O0";
 
 #[derive(Debug, Clone, Copy)]
 pub struct PasswordPolicy {
@@ -14,6 +15,7 @@ pub struct PasswordPolicy {
     pub uppercase: bool,
     pub digits: bool,
     pub symbols: bool,
+    pub exclude_ambiguous: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,17 +53,28 @@ pub fn generate_password(
     }
 
     let mut classes: Vec<&[u8]> = Vec::with_capacity(4);
-    if policy.lowercase {
-        classes.push(LOWERCASE);
-    }
-    if policy.uppercase {
-        classes.push(UPPERCASE);
-    }
-    if policy.digits {
-        classes.push(DIGITS);
-    }
-    if policy.symbols {
-        classes.push(SYMBOLS);
+    let selected = [
+        (policy.lowercase, LOWERCASE),
+        (policy.uppercase, UPPERCASE),
+        (policy.digits, DIGITS),
+        (policy.symbols, SYMBOLS),
+    ];
+    let filtered_classes: Vec<Vec<u8>> = selected
+        .into_iter()
+        .filter(|(enabled, _)| *enabled)
+        .map(|(_, class)| {
+            class
+                .iter()
+                .copied()
+                .filter(|character| !policy.exclude_ambiguous || !AMBIGUOUS.contains(character))
+                .collect()
+        })
+        .collect();
+    for class in &filtered_classes {
+        if class.is_empty() {
+            return Err(PasswordGeneratorError::NoCharacterClasses);
+        }
+        classes.push(class.as_slice());
     }
     if classes.is_empty() {
         return Err(PasswordGeneratorError::NoCharacterClasses);
@@ -94,6 +107,15 @@ pub fn generate_password(
 }
 
 fn random_below(upper: usize) -> Result<usize, PasswordGeneratorError> {
+    random_below_with(upper, |bytes| {
+        getrandom::fill(bytes).map_err(|_| PasswordGeneratorError::RandomnessUnavailable)
+    })
+}
+
+fn random_below_with(
+    upper: usize,
+    mut fill: impl FnMut(&mut [u8; 4]) -> Result<(), PasswordGeneratorError>,
+) -> Result<usize, PasswordGeneratorError> {
     let upper = u32::try_from(upper).map_err(|_| PasswordGeneratorError::RandomnessUnavailable)?;
     if upper == 0 {
         return Err(PasswordGeneratorError::NoCharacterClasses);
@@ -102,7 +124,7 @@ fn random_below(upper: usize) -> Result<usize, PasswordGeneratorError> {
     let zone = range - (range % u64::from(upper));
     loop {
         let mut bytes = [0u8; 4];
-        getrandom::fill(&mut bytes).map_err(|_| PasswordGeneratorError::RandomnessUnavailable)?;
+        fill(&mut bytes)?;
         let value = u32::from_le_bytes(bytes);
         if u64::from(value) < zone {
             return Ok((value % upper) as usize);
@@ -122,9 +144,57 @@ mod tests {
             uppercase: true,
             digits: true,
             symbols: true,
+            exclude_ambiguous: false,
         })
         .expect("generate");
         assert_eq!(password.len(), 48);
+        assert!(password.bytes().any(|b| LOWERCASE.contains(&b)));
+        assert!(password.bytes().any(|b| UPPERCASE.contains(&b)));
+        assert!(password.bytes().any(|b| DIGITS.contains(&b)));
+        assert!(password.bytes().any(|b| SYMBOLS.contains(&b)));
+    }
+
+    #[test]
+    fn rejection_sampling_discards_the_incomplete_modulo_tail() {
+        let mut samples = [u32::MAX, 5].into_iter();
+        let value = random_below_with(3, |bytes| {
+            *bytes = samples.next().expect("test sample").to_le_bytes();
+            Ok(())
+        })
+        .expect("unbiased sample");
+        assert_eq!(value, 2);
+    }
+
+    #[test]
+    fn guarantees_each_selected_class_at_minimum_supported_length() {
+        let password = generate_password(PasswordPolicy {
+            length: 8,
+            lowercase: true,
+            uppercase: true,
+            digits: true,
+            symbols: true,
+            exclude_ambiguous: false,
+        })
+        .expect("generate");
+        assert_eq!(password.len(), 8);
+        assert!(password.bytes().any(|b| LOWERCASE.contains(&b)));
+        assert!(password.bytes().any(|b| UPPERCASE.contains(&b)));
+        assert!(password.bytes().any(|b| DIGITS.contains(&b)));
+        assert!(password.bytes().any(|b| SYMBOLS.contains(&b)));
+    }
+
+    #[test]
+    fn excludes_ambiguous_characters_from_every_selected_class() {
+        let password = generate_password(PasswordPolicy {
+            length: 128,
+            lowercase: true,
+            uppercase: true,
+            digits: true,
+            symbols: true,
+            exclude_ambiguous: true,
+        })
+        .expect("generate");
+        assert!(password.bytes().all(|byte| !AMBIGUOUS.contains(&byte)));
         assert!(password.bytes().any(|b| LOWERCASE.contains(&b)));
         assert!(password.bytes().any(|b| UPPERCASE.contains(&b)));
         assert!(password.bytes().any(|b| DIGITS.contains(&b)));
@@ -139,6 +209,7 @@ mod tests {
             uppercase: false,
             digits: false,
             symbols: false,
+            exclude_ambiguous: false,
         });
         assert_eq!(
             result.unwrap_err(),
@@ -154,6 +225,7 @@ mod tests {
             uppercase: false,
             digits: false,
             symbols: false,
+            exclude_ambiguous: false,
         });
         assert_eq!(result.unwrap_err(), PasswordGeneratorError::InvalidLength);
     }

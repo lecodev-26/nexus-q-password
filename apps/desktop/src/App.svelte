@@ -18,7 +18,11 @@
   let includeUppercase = true;
   let includeDigits = true;
   let includeSymbols = true;
+  let excludeAmbiguous = false;
   let generatedPassword = "";
+  let clipboardClearTimer: number | undefined;
+  let clipboardValueToClear = "";
+  let clipboardOperation = 0;
   let generatorMessage = "";
   let generatorBusy = false;
   let vaultExists = false;
@@ -57,8 +61,20 @@
     { id: "backups", icon: "◷", label: "Backups" },
   ];
 
-  $: hasCharacterClass = includeLowercase || includeUppercase || includeDigits || includeSymbols;
   $: t = (key: string) => translate(locale, key);
+  $: hasCharacterClass = includeLowercase || includeUppercase || includeDigits || includeSymbols;
+  $: generatorAlphabetSize =
+    (includeLowercase ? 26 - (excludeAmbiguous ? 1 : 0) : 0) +
+    (includeUppercase ? 26 - (excludeAmbiguous ? 2 : 0) : 0) +
+    (includeDigits ? 10 - (excludeAmbiguous ? 2 : 0) : 0) +
+    (includeSymbols ? 23 : 0);
+  $: estimatedEntropy = hasCharacterClass && generatorAlphabetSize > 1 &&
+    Number(generatorLength) >= 8 && Number(generatorLength) <= 128
+    ? Math.floor(Number(generatorLength) * Math.log2(generatorAlphabetSize))
+    : 0;
+  $: strengthLabel = estimatedEntropy < 40 ? t("Weak")
+    : estimatedEntropy < 60 ? t("Fair")
+    : estimatedEntropy < 80 ? t("Strong") : t("Very strong");
 
   function changeLocale(value: string): void {
     if (!isLocale(value)) return;
@@ -76,6 +92,7 @@
 
   function navigate(next: Page): void {
     if (next !== "generator") {
+      void clearGeneratedClipboard();
       generatedPassword = "";
       generatorMessage = "";
     }
@@ -86,6 +103,7 @@
     event.preventDefault();
     generatorBusy = true;
     generatorMessage = "";
+    void clearGeneratedClipboard();
     generatedPassword = "";
     try {
       generatedPassword = await invoke<string>("generate_password", {
@@ -94,6 +112,7 @@
         uppercase: includeUppercase,
         digits: includeDigits,
         symbols: includeSymbols,
+        excludeAmbiguous,
       });
     } catch {
       generatorMessage = t("The password could not be generated. Check the selected options and try again.");
@@ -344,13 +363,56 @@
       : [...revealedCredentialIds, id];
   }
 
+  function cancelClipboardExpiry(): void {
+    if (clipboardClearTimer !== undefined) window.clearTimeout(clipboardClearTimer);
+    clipboardClearTimer = undefined;
+    clipboardOperation += 1;
+  }
+
+  async function clearClipboardIfUnchanged(expected: string): Promise<void> {
+    try {
+      const current = await navigator.clipboard.readText();
+      if (current === expected) await navigator.clipboard.writeText("");
+      if (clipboardValueToClear === expected) clipboardValueToClear = "";
+    } catch {
+      // Clipboard read permissions vary by WebView and desktop session. Never
+      // overwrite content when comparison is unavailable; explain the limitation.
+      if (clipboardValueToClear === expected) {
+        generatorMessage = t("Clipboard could not be checked. Clear the copied password manually.");
+      }
+    }
+  }
+
+  async function clearGeneratedClipboard(expected = clipboardValueToClear): Promise<void> {
+    if (!expected) return;
+    cancelClipboardExpiry();
+    await clearClipboardIfUnchanged(expected);
+  }
+
   async function copyGeneratedPassword(): Promise<void> {
     if (!generatedPassword) return;
+    await clearGeneratedClipboard();
+    cancelClipboardExpiry();
+    const operation = clipboardOperation;
+    const value = generatedPassword;
+    clipboardValueToClear = value;
     try {
-      await navigator.clipboard.writeText(generatedPassword);
-      generatorMessage = t("Copied to clipboard. Clear it manually when you are finished.");
+      await navigator.clipboard.writeText(value);
+      if (operation !== clipboardOperation) {
+        // Navigation or a newer clipboard action happened while writeText was
+        // pending. Clear only if this exact value is still on the clipboard.
+        await clearClipboardIfUnchanged(value);
+        return;
+      }
+      clipboardClearTimer = window.setTimeout(() => {
+        if (operation === clipboardOperation) void clearGeneratedClipboard(value);
+      }, 30_000);
+      generatorMessage = t("Copied to clipboard. It will be cleared after 30 seconds if it is still unchanged.");
     } catch {
-      generatorMessage = t("Clipboard access is unavailable. Select and copy the password manually.");
+      if (operation === clipboardOperation) {
+        clipboardValueToClear = "";
+        generatorMessage = t("Clipboard access is unavailable. Select and copy the password manually.");
+      }
     }
   }
 
@@ -402,7 +464,12 @@
         // Keep the last known status; the next poll can recover transient IPC errors.
       }
     }, 2000);
+    const clearOnClose = (): void => { void clearGeneratedClipboard(); };
+    window.addEventListener("beforeunload", clearOnClose);
     return () => {
+      void clearGeneratedClipboard();
+      if (clipboardClearTimer !== undefined) window.clearTimeout(clipboardClearTimer);
+      window.removeEventListener("beforeunload", clearOnClose);
       unlistenVaultLocked?.();
       activityEvents.forEach((event) => window.removeEventListener(event, reportActivity));
       window.clearInterval(statusTimer);
@@ -574,7 +641,12 @@
               <label><input type="checkbox" bind:checked={includeUppercase} /> {t("Uppercase letters (A–Z)")}</label>
               <label><input type="checkbox" bind:checked={includeDigits} /> {t("Numbers (0–9)")}</label>
               <label><input type="checkbox" bind:checked={includeSymbols} /> {t("Symbols (!@#$…)")}</label>
+              <label class="generator-option-wide"><input type="checkbox" bind:checked={excludeAmbiguous} /> {t("Exclude ambiguous characters (I, l, 1, O, 0)")}</label>
             </fieldset>
+            <div class="strength-guidance" aria-live="polite">
+              <div><span>{t("Estimated strength")}</span><b>{strengthLabel}</b></div>
+              <div><strong>{estimatedEntropy} {t("estimated bits")}</strong><span>{t("Approximation based on length and selected alphabet size.")}</span></div>
+            </div>
             <button class="primary-action" type="submit" disabled={generatorBusy || !hasCharacterClass || generatorLength < 8 || generatorLength > 128}>{generatorBusy ? t("Generating…") : t("Generate password")}</button>
           </form>
           {#if generatedPassword}
@@ -585,7 +657,7 @@
             </div>
           {/if}
           {#if generatorMessage}<p class="generator-message" aria-live="polite">{generatorMessage}</p>{/if}
-          <p class="settings-note">{t("Generated passwords are held temporarily in the application interface. Leaving this screen clears the displayed value. Clipboard contents are not automatically cleared yet.")}</p>
+          <p class="settings-note">{t("Leaving this screen clears the displayed password and attempts to clear the clipboard immediately. Copied passwords expire after 30 seconds if the clipboard still contains the same value.")}</p>
         </div>
       </section>
     {:else if page === "backups"}

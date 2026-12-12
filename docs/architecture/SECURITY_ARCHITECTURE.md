@@ -23,6 +23,8 @@ Initial KDF target for benchmarking: Argon2id with 64 MiB memory, 3 iterations, 
 
 The password-derived 32-byte key is used only for the AEAD operation. No password verifier is stored; successful authenticated decryption is the unlock check. Do not persist the derived key. Keep it in Rust while unlocked and discard it on lock. If future features need distinct keys, use a reviewed HKDF-based key schedule with explicit context labels rather than reusing the AEAD key directly.
 
+The implemented master-password and session transitions, secret ownership, uncertain-save handling, and related tests are recorded in [`docs/security/SESSION_LIFECYCLE.md`](../security/SESSION_LIFECYCLE.md).
+
 ## Vault plaintext model
 
 The encrypted payload contains the entire logical vault, including credential fields and sensitive metadata such as titles, usernames, URLs, notes, tags, and timestamps. Public header fields are limited to what is needed to locate and parameterize decryption: magic, format version, KDF/cipher identifiers, KDF parameters, salt, and nonce. Do not put credential titles, usernames, URLs, record counts, or user identity in the public header.

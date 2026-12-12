@@ -47,6 +47,13 @@ fn enforce_idle_lock(runtime: &mut VaultRuntime, now: Instant) -> bool {
     expired
 }
 
+fn lock_after_uncertain_commit(runtime: &mut VaultRuntime) {
+    if let Some(mut session) = runtime.session.take() {
+        session.lock();
+    }
+    runtime.last_activity = None;
+}
+
 fn validate_new_master_password(password: &str) -> Result<(), String> {
     let length = password.chars().count();
     if !(12..=1024).contains(&length) {
@@ -221,7 +228,7 @@ fn vault_change_master_password(
     enforce_idle_lock(&mut runtime, Instant::now());
     let active = runtime
         .session
-        .as_mut()
+        .as_ref()
         .ok_or_else(|| "Vault is locked.".to_string())?;
     let path = vault_file_path(&app)?;
     let current_envelope =
@@ -230,11 +237,29 @@ fn vault_change_master_password(
     let change = active
         .prepare_master_password_change(&current_envelope, &password)
         .map_err(|error| error.to_string())?;
-    nexus_q_password_core::save_envelope(&path, change.envelope())
-        .map_err(|error| error.to_string())?;
-    active
+    if let Err(error) = nexus_q_password_core::save_envelope(&path, change.envelope()) {
+        if matches!(
+            error,
+            nexus_q_password_core::VaultStorageError::CommitOutcomeUncertain(_)
+        ) {
+            // The replacement may already be visible. The old in-memory key can no
+            // longer be trusted to match the on-disk envelope, so fail closed.
+            lock_after_uncertain_commit(&mut runtime);
+            return Err(
+                "Vault save outcome is uncertain. The session was locked; reopen the vault with the old or new master password to verify the committed file.".into(),
+            );
+        }
+        return Err(error.to_string());
+    }
+    runtime
+        .session
+        .as_mut()
+        .ok_or_else(|| "Vault session changed during password update.".to_string())?
         .commit_master_password_change(change)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            lock_after_uncertain_commit(&mut runtime);
+            error.to_string()
+        })?;
     runtime.last_activity = Some(Instant::now());
     Ok(())
 }
@@ -272,7 +297,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{VaultRuntime, enforce_idle_lock, validate_new_master_password};
+    use super::{
+        VaultRuntime, enforce_idle_lock, lock_after_uncertain_commit, validate_new_master_password,
+    };
     use nexus_q_password_core::VaultSession;
     use std::time::{Duration, Instant};
 
@@ -296,6 +323,21 @@ mod tests {
 
         runtime.last_activity = Some(now - Duration::from_secs(301));
         assert!(enforce_idle_lock(&mut runtime, now));
+        assert!(runtime.session.is_none());
+        assert!(runtime.last_activity.is_none());
+    }
+
+    #[test]
+    fn uncertain_password_change_commit_locks_and_discards_the_session() {
+        let (session, _) = VaultSession::create(b"test master password", b"").expect("create");
+        let mut runtime = VaultRuntime {
+            session: Some(session),
+            last_activity: Some(Instant::now()),
+            idle_timeout: Duration::from_secs(300),
+        };
+
+        lock_after_uncertain_commit(&mut runtime);
+
         assert!(runtime.session.is_none());
         assert!(runtime.last_activity.is_none());
     }

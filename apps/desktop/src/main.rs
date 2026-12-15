@@ -515,6 +515,44 @@ fn vault_credentials_list(
 }
 
 #[tauri::command]
+fn vault_password_insights(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+) -> Result<Vec<nexus_q_password_core::CredentialPasswordInsight>, String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    let document = load_credential_document(&app, &runtime)?;
+    let insights = nexus_q_password_core::analyze_credentials(document.records());
+    runtime.last_activity = Some(Instant::now());
+    Ok(insights)
+}
+
+#[tauri::command]
+fn vault_password_assess(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    password: Zeroizing<String>,
+    exclude_id: Option<String>,
+) -> Result<nexus_q_password_core::PasswordAssessment, String> {
+    let mut runtime = state
+        .runtime
+        .lock()
+        .map_err(|_| "Vault state is unavailable.".to_string())?;
+    enforce_idle_lock(&mut runtime, Instant::now());
+    let document = load_credential_document(&app, &runtime)?;
+    let assessment = nexus_q_password_core::assess_candidate(
+        &password,
+        document.records(),
+        exclude_id.as_deref(),
+    );
+    runtime.last_activity = Some(Instant::now());
+    Ok(assessment)
+}
+
+#[tauri::command]
 fn vault_credential_save(
     app: AppHandle,
     state: State<'_, VaultState>,
@@ -676,6 +714,8 @@ fn main() {
             vault_set_idle_timeout,
             vault_change_master_password,
             vault_credentials_list,
+            vault_password_insights,
+            vault_password_assess,
             vault_credential_save,
             vault_credential_delete,
         ])

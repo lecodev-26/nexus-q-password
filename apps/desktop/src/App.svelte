@@ -6,6 +6,8 @@
   import { isLocale, localeNames, translate, type Locale } from "./lib/i18n";
 
   type Page = "overview" | "passwords" | "generator" | "backups" | "settings";
+  type PasswordAssessment = { strength: "not_set" | "weak" | "fair" | "strong" | "very_strong"; reused: boolean };
+  type CredentialPasswordInsight = { id: string; strength: PasswordAssessment["strength"]; reused: boolean };
   type CredentialRecord = {
     id: string; title: string; username: string; password: string; url: string;
     notes: string; category: string; tags: string[]; favorite: boolean;
@@ -40,6 +42,9 @@
   let autoLockMessage = "";
   let lastActivityPing = 0;
   let credentials: CredentialRecord[] = [];
+  let passwordInsights: Record<string, CredentialPasswordInsight> = {};
+  let credentialPasswordAssessment: PasswordAssessment | null = null;
+  let passwordAssessmentRequest = 0;
   let credentialSearch = "";
   let credentialBusy = false;
   let credentialMessage = "";
@@ -82,6 +87,8 @@
   $: strengthLabel = estimatedEntropy < 40 ? t("Weak")
     : estimatedEntropy < 60 ? t("Fair")
     : estimatedEntropy < 80 ? t("Strong") : t("Very strong");
+  $: reusedCredentialCount = Object.values(passwordInsights).filter((item) => item.reused).length;
+  $: weakCredentialCount = Object.values(passwordInsights).filter((item) => item.strength === "weak").length;
 
   function changeLocale(value: string): void {
     if (!isLocale(value)) return;
@@ -328,10 +335,15 @@
     credentialCategory = "";
     credentialTags = "";
     credentialFavorite = false;
+    credentialPasswordAssessment = null;
+    passwordAssessmentRequest += 1;
   }
 
   function clearCredentialState(): void {
     credentials = [];
+    passwordInsights = {};
+    credentialPasswordAssessment = null;
+    passwordAssessmentRequest += 1;
     credentialSearch = "";
     revealedCredentialIds = [];
     backupPassword = "";
@@ -345,6 +357,7 @@
     credentialBusy = true;
     try {
       credentials = await invoke<CredentialRecord[]>("vault_credentials_list", { search: credentialSearch });
+      await refreshPasswordInsights();
     } catch {
       await refreshVaultStatus();
       credentialMessage = t("Credentials could not be loaded. The vault may have locked; unlock it and try again.");
@@ -355,7 +368,46 @@
     }
   }
 
+  async function refreshPasswordInsights(): Promise<void> {
+    if (!vaultUnlocked) { passwordInsights = {}; return; }
+    try {
+      const insights = await invoke<CredentialPasswordInsight[]>("vault_password_insights");
+      passwordInsights = Object.fromEntries(insights.map((item) => [item.id, item]));
+    } catch {
+      // Insight failures must never expose or log credential values.
+      passwordInsights = {};
+    }
+  }
+
+  function passwordStrengthLabel(strength: PasswordAssessment["strength"] | undefined): string {
+    switch (strength) {
+      case "weak": return t("Weak");
+      case "fair": return t("Fair");
+      case "strong": return t("Strong");
+      case "very_strong": return t("Very strong");
+      default: return t("Not set");
+    }
+  }
+
+  async function assessCredentialPassword(): Promise<void> {
+    const request = ++passwordAssessmentRequest;
+    if (!vaultUnlocked || !credentialPassword) {
+      credentialPasswordAssessment = null;
+      return;
+    }
+    try {
+      const result = await invoke<PasswordAssessment>("vault_password_assess", {
+        password: credentialPassword,
+        excludeId: editingCredentialId || null
+      });
+      if (request === passwordAssessmentRequest) credentialPasswordAssessment = result;
+    } catch {
+      if (request === passwordAssessmentRequest) credentialPasswordAssessment = null;
+    }
+  }
+
   function editCredential(item: CredentialRecord): void {
+    passwordAssessmentRequest += 1;
     editingCredentialId = item.id;
     credentialTitle = item.title;
     credentialUsername = item.username;
@@ -365,6 +417,9 @@
     credentialCategory = item.category;
     credentialTags = item.tags.join(", ");
     credentialFavorite = item.favorite;
+    credentialPasswordAssessment = passwordInsights[item.id]
+      ? { strength: passwordInsights[item.id].strength, reused: passwordInsights[item.id].reused }
+      : null;
     credentialMessage = "";
   }
 
@@ -391,6 +446,7 @@
         },
       });
       credentialSearch = "";
+      await refreshPasswordInsights();
       clearCredentialForm();
       credentialMessage = t("Credential saved in the encrypted vault.");
     } catch {
@@ -408,6 +464,7 @@
     credentialMessage = "";
     try {
       credentials = await invoke<CredentialRecord[]>("vault_credential_delete", { id });
+      await refreshPasswordInsights();
       if (editingCredentialId === id) clearCredentialForm();
       revealedCredentialIds = revealedCredentialIds.filter((item) => item !== id);
       credentialMessage = t("Credential deleted from the encrypted vault.");
@@ -660,6 +717,10 @@
             <button class="secondary-action" type="button" onclick={() => { clearCredentialForm(); credentialMessage = ""; }}>{t("New credential")}</button>
             <button class="secondary-action danger-action" type="button" onclick={lockVault} disabled={vaultBusy}>{t("Lock vault")}</button>
           </div>
+          <div class="credential-insight-summary">
+            <div><b>{t("Local password checks")}</b><span>{t("Quality and exact reuse are checked only inside this unlocked vault. Passwords are never sent to online services.")}</span></div>
+            <div class="credential-insight-counts"><span>{weakCredentialCount} {t("weak credentials")}</span><span>{reusedCredentialCount} {t("credentials with reused passwords")}</span></div>
+          </div>
           <div class="credential-layout">
             <div class="credential-list-panel">
               <div class="section-heading"><div><h3>{t("Saved credentials")}</h3><p class="muted">{credentials.length} {t("shown · encrypted at rest")}</p></div></div>
@@ -673,6 +734,9 @@
                     <article class="credential-card">
                       <div class="credential-card-top"><div><h4>{item.title}</h4><p>{item.username || t("No username")}</p></div><button class="favorite-button" type="button" aria-label={item.favorite ? t("Remove favorite") : t("Add favorite")} aria-pressed={item.favorite} onclick={() => void toggleFavorite(item)} disabled={credentialBusy}>{item.favorite ? "★" : "☆"}</button></div>
                       <div class="credential-meta">{#if item.category}<span>{item.category}</span>{/if}{#each item.tags as tag}<span>#{tag}</span>{/each}</div>
+                      {#if passwordInsights[item.id]}
+                        <div class="credential-insights"><span>{t("Quality")}: {passwordStrengthLabel(passwordInsights[item.id].strength)}</span>{#if passwordInsights[item.id].reused}<strong>{t("Reused password")}</strong>{/if}</div>
+                      {/if}
                       <div class="credential-secret"><code>{revealedCredentialIds.includes(item.id) ? item.password : "••••••••••••"}</code><button class="secondary-action" type="button" onclick={() => toggleCredentialReveal(item.id)}>{revealedCredentialIds.includes(item.id) ? t("Hide") : t("Reveal")}</button></div>
                       {#if item.url}<a class="credential-url" href={item.url} target="_blank" rel="noreferrer">{item.url}</a>{/if}
                       <div class="credential-actions"><button class="secondary-action" type="button" onclick={() => editCredential(item)} disabled={credentialBusy}>{t("Edit")}</button><button class="secondary-action danger-action" type="button" onclick={() => void deleteCredential(item.id)} disabled={credentialBusy}>{t("Delete")}</button></div>
@@ -686,7 +750,10 @@
               <form class="credential-form" onsubmit={saveCredential}>
                 <label for="credential-title">{t("Title *")}</label><input id="credential-title" bind:value={credentialTitle} maxlength="120" required />
                 <label for="credential-username">{t("Username / email")}</label><input id="credential-username" bind:value={credentialUsername} maxlength="512" autocomplete="off" />
-                <label for="credential-password">{t("Password")}</label><input id="credential-password" type="password" bind:value={credentialPassword} maxlength="4096" autocomplete="new-password" />
+                <label for="credential-password">{t("Password")}</label><input id="credential-password" type="password" bind:value={credentialPassword} onblur={() => void assessCredentialPassword()} maxlength="4096" autocomplete="new-password" />
+                {#if credentialPasswordAssessment}
+                  <div class="credential-insights"><span>{t("Estimated quality")}: {passwordStrengthLabel(credentialPasswordAssessment.strength)}</span>{#if credentialPasswordAssessment.reused}<strong>{t("This password is already used in this vault.")}</strong>{/if}</div>
+                {/if}
                 <label for="credential-url">{t("Website URL")}</label><input id="credential-url" type="url" bind:value={credentialUrl} maxlength="2048" placeholder="https://" />
                 <label for="credential-category">{t("Category")}</label><input id="credential-category" bind:value={credentialCategory} maxlength="64" placeholder={t("Personal, Work, Finance…")} />
                 <label for="credential-tags">{t("Tags")}</label><input id="credential-tags" bind:value={credentialTags} placeholder={t("Comma-separated tags")} />

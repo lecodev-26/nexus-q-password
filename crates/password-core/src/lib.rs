@@ -405,6 +405,7 @@ mod tests {
 
 mod credential;
 pub mod password_generator;
+mod password_insights;
 pub use credential::{CredentialError, CredentialRecord, VaultDocument, generate_credential_id};
 pub use password_generator::{PasswordGeneratorError, PasswordPolicy, generate_password};
 
@@ -555,3 +556,8 @@ pub use vault_storage::{
 
 pub mod vault_session;
 pub use vault_session::{PasswordChange, VaultSession};
+
+pub use password_insights::{
+    CredentialPasswordInsight, PasswordAssessment, PasswordStrength, analyze_credentials,
+    assess_candidate, assess_password_strength,
+};

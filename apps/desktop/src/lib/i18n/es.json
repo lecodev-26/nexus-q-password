@@ -186,5 +186,16 @@
   "Restore encrypted backup": "Restaurar copia cifrada",
   "The backup is fully authenticated and its credential schema validated before the current vault is replaced. Your current vault master password remains unchanged.": "La copia se autentica por completo y se valida su esquema antes de sustituir la bóveda actual. La contraseña maestra de tu bóveda no cambia.",
   "Choose backup and restore": "Elegir copia y restaurar",
-  "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.": "Guarda los archivos de copia y su contraseña independiente en lugares seguros y separados. Quien tenga ambos podrá acceder a las credenciales. La restauración sustituye el contenido de la bóveda de este dispositivo."
+  "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.": "Guarda los archivos de copia y su contraseña independiente en lugares seguros y separados. Quien tenga ambos podrá acceder a las credenciales. La restauración sustituye el contenido de la bóveda de este dispositivo.",
+  "Local password checks": "Comprobaciones locales de contraseñas",
+  "Quality and exact reuse are checked only inside this unlocked vault. Passwords are never sent to online services.": "La calidad y las coincidencias exactas se comprueban únicamente dentro de esta bóveda desbloqueada. Las contraseñas nunca se envían a servicios en línea.",
+  "weak passwords": "contraseñas débiles",
+  "reused passwords": "contraseñas reutilizadas",
+  "Quality": "Calidad",
+  "Reused password": "Contraseña reutilizada",
+  "Estimated quality": "Calidad estimada",
+  "This password is already used in this vault.": "Esta contraseña ya se utiliza en esta bóveda.",
+  "Not set": "Sin establecer",
+  "weak credentials": "credenciales con contraseñas débiles",
+  "credentials with reused passwords": "credenciales con contraseñas reutilizadas"
 }

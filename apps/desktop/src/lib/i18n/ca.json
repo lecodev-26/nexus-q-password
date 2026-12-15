@@ -186,5 +186,16 @@
   "Restore encrypted backup": "Restaura una còpia xifrada",
   "The backup is fully authenticated and its credential schema validated before the current vault is replaced. Your current vault master password remains unchanged.": "La còpia s'autentica completament i se'n valida l'esquema abans de substituir la caixa forta actual. La contrasenya mestra de la caixa forta no canvia.",
   "Choose backup and restore": "Tria una còpia i restaura-la",
-  "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.": "Desa els fitxers de còpia i la seva contrasenya independent en llocs segurs i separats. Qui tingui tots dos podrà accedir a les credencials. La restauració substitueix el contingut de la caixa forta d'aquest dispositiu."
+  "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.": "Desa els fitxers de còpia i la seva contrasenya independent en llocs segurs i separats. Qui tingui tots dos podrà accedir a les credencials. La restauració substitueix el contingut de la caixa forta d'aquest dispositiu.",
+  "Local password checks": "Comprovacions locals de contrasenyes",
+  "Quality and exact reuse are checked only inside this unlocked vault. Passwords are never sent to online services.": "La qualitat i les coincidències exactes es comproven únicament dins d'aquesta caixa forta desbloquejada. Les contrasenyes mai no s'envien a serveis en línia.",
+  "weak passwords": "contrasenyes febles",
+  "reused passwords": "contrasenyes reutilitzades",
+  "Quality": "Qualitat",
+  "Reused password": "Contrasenya reutilitzada",
+  "Estimated quality": "Qualitat estimada",
+  "This password is already used in this vault.": "Aquesta contrasenya ja s'utilitza en aquesta caixa forta.",
+  "Not set": "No establerta",
+  "weak credentials": "credencials amb contrasenyes febles",
+  "credentials with reused passwords": "credencials amb contrasenyes reutilitzades"
 }

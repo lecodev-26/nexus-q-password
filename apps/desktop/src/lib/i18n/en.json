@@ -186,5 +186,16 @@
   "Restore encrypted backup": "Restore encrypted backup",
   "The backup is fully authenticated and its credential schema validated before the current vault is replaced. Your current vault master password remains unchanged.": "The backup is fully authenticated and its credential schema validated before the current vault is replaced. Your current vault master password remains unchanged.",
   "Choose backup and restore": "Choose backup and restore",
-  "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.": "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device."
+  "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.": "Keep backup files and their independent password in separate safe locations. Anyone with both can access the credentials. Restoring replaces the vault contents on this device.",
+  "Local password checks": "Local password checks",
+  "Quality and exact reuse are checked only inside this unlocked vault. Passwords are never sent to online services.": "Quality and exact reuse are checked only inside this unlocked vault. Passwords are never sent to online services.",
+  "weak passwords": "weak passwords",
+  "reused passwords": "reused passwords",
+  "Quality": "Quality",
+  "Reused password": "Reused password",
+  "Estimated quality": "Estimated quality",
+  "This password is already used in this vault.": "This password is already used in this vault.",
+  "Not set": "Not set",
+  "weak credentials": "weak credentials",
+  "credentials with reused passwords": "credentials with reused passwords"
 }

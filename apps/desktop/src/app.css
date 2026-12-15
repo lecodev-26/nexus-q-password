@@ -270,3 +270,13 @@ body.dark .strength-guidance{background:var(--surface-2);border-color:var(--line
 .backup-form input { width: 100%; min-width: 0; box-sizing: border-box; border-color: var(--line); background: var(--surface-2); color: var(--text); }
 .backup-message { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; color: var(--text); }
 .backup-message.message-error { border-color: var(--danger, #888); }
+
+/* Local password quality and reuse indicators. */
+.credential-insight-summary{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 14px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.credential-insight-summary>div:first-child{display:grid;gap:4px;min-width:0}
+.credential-insight-summary b{font-size:11px}.credential-insight-summary span{font-size:10px;color:var(--muted);line-height:1.5}
+.credential-insight-counts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.credential-insight-counts span,.credential-insights span,.credential-insights strong{padding:4px 7px;border:1px solid var(--line);border-radius:6px;font-size:9px;color:var(--muted);font-weight:550}
+.credential-insights{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.credential-insights strong{font-weight:650;color:var(--text);background:var(--surface)}
+@media(max-width:620px){.credential-insight-summary{align-items:flex-start;flex-direction:column}.credential-insight-counts{justify-content:flex-start}}

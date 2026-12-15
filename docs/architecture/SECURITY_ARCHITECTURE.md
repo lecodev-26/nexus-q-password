@@ -67,3 +67,5 @@ This feature is a separate protocol design, not an extension of the password-vau
 Credential payload schema v1, validation limits, CRUD/search behavior, legacy empty-payload handling, and plaintext-memory controls are specified in [`docs/security/CREDENTIAL_RECORDS.md`](../security/CREDENTIAL_RECORDS.md).
 
 Independent NQBK backup encryption, atomic export, full-schema validation before restore, and recovery instructions are specified in [`docs/security/ENCRYPTED_BACKUP_AND_RESTORE.md`](../security/ENCRYPTED_BACKUP_AND_RESTORE.md).
+
+Local password quality estimates and exact-reuse checks, including their local-only data flow and limitations, are specified in [`docs/security/LOCAL_PASSWORD_QUALITY_AND_REUSE.md`](../security/LOCAL_PASSWORD_QUALITY_AND_REUSE.md).

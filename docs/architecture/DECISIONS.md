@@ -64,7 +64,9 @@ Atomic persistence is a separate platform-sensitive layer and must not be implem
 
 ## ADR-008 — Proposed NEXUS-Q identity protection and transfer protocol
 
-**Status:** Proposed for owner approval and independent cryptographic review; not approved for implementation.
+**Status:** Scope and key design constraints confirmed by the product owner on 16 December 2026; complete protocol approval and independent cryptographic review remain pending. Not approved for implementation.
+
+**Owner-confirmed constraints:** NQIT migrates only the owner’s own identity between devices they control; the v1 ML-KEM-768/ML-DSA-65 suite is mandatory with no classical fallback or downgrade; NQIK/NQIR use fixed Argon2id v1.3 parameters (`m=65536` KiB, `t=3`, `p=1`, 32-byte output) without automatic weakening; and identity rotation, generation, recovery, and revocation follow the rules in the protocol document.
 
 **Proposal:** Define separate NQID public identity manifests, NQIT one-time encrypted migration envelopes, and NQIR offline recovery archives. The proposed fixed v1 suite is ML-KEM-768 (FIPS 203), ML-DSA-65 (FIPS 204), HKDF-SHA-256 (RFC 5869), AES-256-GCM (RFC 5116), JCS canonical JSON (RFC 8785), and SHA-256. Transfers migrate one owner's identity to a destination device using a one-time destination key and full out-of-band fingerprint verification. Identity-unlock and recovery secrets are independent of all NQPW/NQBK secrets.
 

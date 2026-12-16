@@ -1,6 +1,17 @@
 # NEXUS-Q identity protection and transfer — protocol proposal v1
 
-**Status:** proposed for review and owner approval. **Not approved for implementation.** This document is a protocol design proposal, not evidence of an implemented or independently audited system. No identity-transfer code may be written until this specification and its threat model are approved and the cryptographic composition receives an independent review.
+**Status:** owner-confirmed design constraints; complete protocol approval and independent cryptographic review remain pending. **Not approved for implementation.** This document is a protocol design proposal, not evidence of an implemented or independently audited system. No identity-transfer code may be written until this specification and its threat model are approved and the cryptographic composition receives an independent review.
+
+## Owner-confirmed design constraints (16 December 2026)
+
+The product owner has explicitly confirmed the following scope and design choices during review of PR #18:
+
+- NQIT is exclusively for migrating the owner’s own identity between devices they control. It does not share private keys with other people, delegate identity authority, or support multi-recipient identity distribution.
+- The v1 post-quantum suite is mandatory: ML-KEM-768 and ML-DSA-65, with the exact composition specified below. There is no classical fallback, negotiation, or automatic downgrade; unsupported platforms fail closed. No blanket quantum-safety claim is authorized.
+- NQIK and NQIR use fixed Argon2id v1.3 parameters (`m=65536` KiB, `t=3`, `p=1`, 32-byte output), with independent salts and distinct passphrases. Implementations must not lower the parameters automatically on slower devices.
+- Identity lifecycle follows the rotation, generation, recovery, and revocation rules in Section 4. In particular, normal rotation requires authorization by the previous key and self-signature by the successor; a lost or compromised previous key cannot establish cryptographic continuity.
+
+These confirmations settle product-scope decisions only. They do **not** constitute approval of every protocol detail, independent cryptographic review, or authorization to implement. The approval gates in Section 11 remain mandatory.
 
 ## 1. Purpose and scope
 

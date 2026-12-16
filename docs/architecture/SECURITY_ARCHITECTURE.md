@@ -54,7 +54,7 @@ Any plaintext export must be a deliberate user action with a prominent warning, 
 
 ## NEXUS-Q identity capability
 
-This feature is a separate protocol design, not an extension of the password-vault file format. Before implementation, define the identity object, algorithms, public-key formats, recipient authentication, key derivation, encryption/signature separation, replay and downgrade protection, recovery, export/import, and compatibility contract. Do not claim quantum safety or post-quantum security unless the exact algorithm suite and its security properties are documented and independently reviewed. Do not reuse the vault master key as an identity key.
+This feature is a separate protocol and key store, not an extension of the password-vault file format. The proposed NQID/NQIT/NQIR protocol, exact ML-KEM-768 + ML-DSA-65 suite, recipient fingerprint ceremony, key lifecycle, recovery, replay/downgrade controls, and interoperability gates are documented in [`docs/security/IDENTITY_PROTECTION_AND_TRANSFER.md`](../security/IDENTITY_PROTECTION_AND_TRANSFER.md). Its status is proposed for review and owner approval; it is not approved for implementation. It MUST NOT reuse the vault master password, vault key, or backup key. NQIT is an application composition and MUST NOT be described as RFC 9180 HPKE. No post-quantum or quantum-safe product claim is permitted without review of the exact shipped algorithms, implementation, and threat model.
 
 ## Required engineering controls
 

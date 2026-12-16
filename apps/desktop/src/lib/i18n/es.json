@@ -197,5 +197,9 @@
   "This password is already used in this vault.": "Esta contraseña ya se utiliza en esta bóveda.",
   "Not set": "Sin establecer",
   "weak credentials": "credenciales con contraseñas débiles",
-  "credentials with reused passwords": "credenciales con contraseñas reutilizadas"
+  "credentials with reused passwords": "credenciales con contraseñas reutilizadas",
+  "Skip to main content": "Saltar al contenido principal",
+  "Show password for": "Mostrar la contraseña de",
+  "Hide password for": "Ocultar la contraseña de",
+  "Open website in a new tab": "Abrir el sitio web en una pestaña nueva"
 }

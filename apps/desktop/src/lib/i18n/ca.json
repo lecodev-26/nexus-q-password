@@ -197,5 +197,9 @@
   "This password is already used in this vault.": "Aquesta contrasenya ja s'utilitza en aquesta caixa forta.",
   "Not set": "No establerta",
   "weak credentials": "credencials amb contrasenyes febles",
-  "credentials with reused passwords": "credencials amb contrasenyes reutilitzades"
+  "credentials with reused passwords": "credencials amb contrasenyes reutilitzades",
+  "Skip to main content": "Ves al contingut principal",
+  "Show password for": "Mostra la contrasenya de",
+  "Hide password for": "Amaga la contrasenya de",
+  "Open website in a new tab": "Obre el lloc web en una pestanya nova"
 }

@@ -197,5 +197,9 @@
   "This password is already used in this vault.": "This password is already used in this vault.",
   "Not set": "Not set",
   "weak credentials": "weak credentials",
-  "credentials with reused passwords": "credentials with reused passwords"
+  "credentials with reused passwords": "credentials with reused passwords",
+  "Skip to main content": "Skip to main content",
+  "Show password for": "Show password for",
+  "Hide password for": "Hide password for",
+  "Open website in a new tab": "Open website in a new tab"
 }

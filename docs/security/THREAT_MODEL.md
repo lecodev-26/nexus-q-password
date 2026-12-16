@@ -73,3 +73,11 @@ The product is an independent desktop password manager. Trust boundaries are: (1
 ## Review triggers
 
 Any change to crypto APIs, KDF parameters, vault/backup format, identity transfer, key lifecycle, recovery, clipboard behavior, secret serialization, auto-lock, temporary-file handling, dependency policy, or release signing requires a threat-model update and security review.
+
+## NEXUS-Q identity protection and transfer (proposed; not approved for implementation)
+
+The separate NQID/NQIT/NQIR identity protocol proposal is specified in [`IDENTITY_PROTECTION_AND_TRANSFER.md`](IDENTITY_PROTECTION_AND_TRANSFER.md). Its security assets include identity signing private keys, one-time destination import/decapsulation keys, and recovery passphrases, and replay/generation state. Additional trust boundaries include source-to-destination fingerprint verification, the NQIT envelope parser, the local identity key store, and the offline NQIR archive.
+
+The principal additional risks are recipient-key substitution, self-signed source identity substitution, envelope tampering, replay after state rollback, downgrade, loss/compromise of identity keys, and offline guessing of identity/recovery passphrases. The proposal requires full out-of-band fingerprint checks, ML-DSA-65 signatures, ML-KEM-768 encapsulation, HKDF-SHA-256 context binding, AES-256-GCM authenticated encryption, exact version/suite allowlists, one-time destination keys, consumed transfer IDs, bounded parsing, independent passphrases, and fail-closed import. These are design requirements only; they are not implemented controls.
+
+Residual limitations include whole-device rollback defeating local replay history, lack of centralized/offline revocation delivery, inability to prove a civil identity from a self-signed key, endpoint compromise, and best-effort memory cleanup. FIPS 203/204 errata and independent review are mandatory gates. No post-quantum security claim is made for the application protocol at this stage.

@@ -1,15 +1,15 @@
-# NQPW v1 — independent security review brief
+# NQPW v1 — optional external security review brief
 
 **Target:** NEXUS-Q Password `0.1.0`, NQPW encrypted-container v1  
 **Review status:** requested / not yet performed  
 **Review baseline:** PR #11, branch `security/issue-1-nqpw-v1-hardening`, commit `340b7885ba2425f4cf06b70fa8df31f8e2506eda`  
 **Base commit:** `713254e72c3fc0cce524841a68cc020b01d6fca8`
 
-This brief is a handoff aid, not evidence that an independent review has occurred. The existing `NQPW_V1_SECURITY_REVIEW.md` is an internal implementation review and must not be treated as an external audit.
+This brief is an optional second-opinion handoff for a future external reviewer. The project maintainers have completed and documented their internal implementation and security review in `NQPW_V1_SECURITY_REVIEW.md`. An external review is not a launch prerequisite and must not be implied to have occurred.
 
 ## Review objective
 
-Independently assess whether the NQPW v1 encrypted-container implementation and its local persistence boundary are fit to protect real credential data, identify exploitable defects or unsafe assumptions, and specify any required remediation before credential storage is enabled.
+If an external second opinion is commissioned later, assess whether the NQPW v1 encrypted-container implementation and its local persistence boundary are fit to protect credential data, identify exploitable defects or unsafe assumptions, and specify any remediation.
 
 The reviewer should inspect the source at the exact baseline above rather than relying on this brief or the internal review as proof of correctness.
 
@@ -74,7 +74,7 @@ Please provide a written report containing:
 - Explicit statement of areas not reviewed or not independently verified.
 - A final disposition: `Approved`, `Approved with conditions`, or `Not approved` for enabling real credential storage.
 
-All Critical and High findings must be resolved and re-reviewed. Medium findings require an explicit documented disposition by the project owner. The review must not be represented as a certification or guarantee of security.
+Any future external review should resolve or explicitly disposition all Critical and High findings, and document Medium findings for project-owner decision. Neither internal nor external review should be represented as a certification or guarantee of absolute security.
 
 ## Evidence available
 

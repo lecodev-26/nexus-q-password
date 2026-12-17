@@ -23,8 +23,6 @@
   "Store, organize, search, and manage your credentials in an encrypted local vault.": "Guarda, organiza, busca y gestiona tus credenciales en una bóveda local cifrada.",
   "Password generator": "Generador de contraseñas",
   "Create strong, cryptographically random passwords with configurable rules.": "Crea contraseñas seguras y criptográficamente aleatorias con reglas configurables.",
-  "Development build": "Versión de desarrollo",
-  "The security architecture and application shell are being established. Do not store real credentials in this development version.": "La arquitectura de seguridad y la interfaz de la aplicación están en desarrollo. No guardes credenciales reales en esta versión.",
   "YOUR LOCAL VAULT": "TU BÓVEDA LOCAL",
   "Credentials, categories, tags and favorites are serialized as one versioned document and stored only inside the authenticated encrypted vault.": "Las credenciales, categorías, etiquetas y favoritos se serializan en un documento versionado y se guardan únicamente en la bóveda cifrada autenticada.",
   "Checking vault status…": "Comprobando el estado de la bóveda…",
@@ -201,5 +199,7 @@
   "Skip to main content": "Saltar al contenido principal",
   "Show password for": "Mostrar la contraseña de",
   "Hide password for": "Ocultar la contraseña de",
-  "Open website in a new tab": "Abrir el sitio web en una pestaña nueva"
+  "Open website in a new tab": "Abrir el sitio web en una pestaña nueva",
+  "Ready for personal use": "Lista para uso personal",
+  "Your encrypted vault stays on this device. Keep your master password safe: it cannot be recovered if lost.": "Tu bóveda cifrada permanece en este dispositivo. Guarda bien tu contraseña maestra: no se puede recuperar si la pierdes."
 }

@@ -23,8 +23,6 @@
   "Store, organize, search, and manage your credentials in an encrypted local vault.": "Store, organize, search, and manage your credentials in an encrypted local vault.",
   "Password generator": "Password generator",
   "Create strong, cryptographically random passwords with configurable rules.": "Create strong, cryptographically random passwords with configurable rules.",
-  "Development build": "Development build",
-  "The security architecture and application shell are being established. Do not store real credentials in this development version.": "The security architecture and application shell are being established. Do not store real credentials in this development version.",
   "YOUR LOCAL VAULT": "YOUR LOCAL VAULT",
   "Credentials, categories, tags and favorites are serialized as one versioned document and stored only inside the authenticated encrypted vault.": "Credentials, categories, tags and favorites are serialized as one versioned document and stored only inside the authenticated encrypted vault.",
   "Checking vault status…": "Checking vault status…",
@@ -201,5 +199,7 @@
   "Skip to main content": "Skip to main content",
   "Show password for": "Show password for",
   "Hide password for": "Hide password for",
-  "Open website in a new tab": "Open website in a new tab"
+  "Open website in a new tab": "Open website in a new tab",
+  "Ready for personal use": "Ready for personal use",
+  "Your encrypted vault stays on this device. Keep your master password safe: it cannot be recovered if lost.": "Your encrypted vault stays on this device. Keep your master password safe: it cannot be recovered if lost."
 }

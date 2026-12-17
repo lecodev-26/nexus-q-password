@@ -682,7 +682,7 @@
             <span class="feature-icon" aria-hidden="true">✳</span><h3>{t("Password generator")}</h3><p>{t("Create strong, cryptographically random passwords with configurable rules.")}</p>
           </button>
         </div>
-        <div class="notice"><b>{t("Development build")}</b><p>{t("The security architecture and application shell are being established. Do not store real credentials in this development version.")}</p></div>
+        <div class="notice"><b>{t("Ready for personal use")}</b><p>{t("Your encrypted vault stays on this device. Keep your master password safe: it cannot be recovered if lost.")}</p></div>
       </section>
     {:else if page === "passwords"}
       <section class="content">

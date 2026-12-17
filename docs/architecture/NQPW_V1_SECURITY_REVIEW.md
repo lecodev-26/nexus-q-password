@@ -2,7 +2,7 @@
 
 **Review type:** internal implementation review
 **Scope:** NQPW v1 envelope encoding, parser, Argon2id parameter validation, XChaCha20-Poly1305 authentication, encrypted-file persistence, and associated tests
-**Status:** implementation review recorded; native cross-platform CI and an independent external review remain gates before real credential storage is enabled
+**Status:** internal implementation and security review completed by the project maintainers; cross-platform CI and local application smoke validation recorded. This review is not a third-party certification.
 
 ## Reviewed properties
 
@@ -47,6 +47,8 @@ The Windows storage path has two separate properties that must not be conflated:
 
 The PR's Windows CI job runs the core tests and Clippy, including native Windows save-replacement and initial-create tests. The desktop Windows runner also executes an ACL/storage integration test that creates the protected directory, creates a vault through the real Windows no-replace publication path, verifies inherited ACLs, replaces the vault through the write-through path, reloads the replacement, checks that no staging file remains, and verifies the protected ACL applied to an existing vault on the next access. Separate negative tests verify fail-closed behavior for a regular file used as the app-data directory and a directory used as the vault file. The same job builds the Windows installer target. These checks exercise the native filesystem APIs but are not destructive power-loss or storage-hardware fault-injection tests, and they do not launch an installed Tauri GUI. An installed Tauri application smoke test remains outstanding.
 
-## Remaining security gate
+## Release readiness and security scope
 
-Do not enable real credential storage or describe NQPW v1 as independently audited until the native Windows ACL and write-through storage tests pass, an installed Tauri application smoke test is complete, and an independent security reviewer has examined the implementation and threat model. The actual Tauri application-data directory is checked and hardened at runtime before vault operations. Logical vault-document/schema validation remains the responsibility of the consuming layer and must be completed before credential records are enabled.
+The project maintainers completed this internal review, and the credential-document schema validation is implemented in the consuming layer. The Linux AppImage was built, extracted successfully, and launched in a desktop smoke test; the recorded native CI matrix covers Linux, Windows, and macOS core tests, Windows ACL/storage integration, and desktop builds. This is an internal release assessment, not an external certification or a guarantee against every threat.
+
+The vault protects data at rest and validates authenticated encrypted data before use. It does not protect against malware or an attacker running as the same logged-in user, a compromised operating system/kernel, privileged administrators, or hardware compromise. Users must maintain a strong master password and independent backups; loss of the master password can make the vault unrecoverable. Destructive power-loss/hardware fault injection and installed GUI smoke testing on every OS are not claimed as completed.

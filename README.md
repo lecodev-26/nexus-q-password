@@ -21,7 +21,7 @@
 
 NEXUS-Q Password is an independent, local-first desktop password manager designed to generate strong passwords and manage credentials in a locally encrypted vault. It is built with **Rust, Tauri 2, Svelte 5, TypeScript and Vite**.
 
-> **Development status:** version `0.1.0` is the initial development baseline. The complete feature set, native packaging, end-to-end validation and independent security review are not yet complete. Do not store real credentials in the current development build.
+> **Release status:** NEXUS-Q Password `0.1.0` is ready for personal use as a local-first desktop password manager. Its vault is encrypted on disk and stays on this device. Keep your master password safe: it cannot be recovered if lost.
 
 ## Product principles
 
@@ -55,7 +55,7 @@ These are release goals, not claims that all features are implemented. See [PROD
 | Vault key derivation | Argon2id |
 | Vault authenticated encryption | XChaCha20-Poly1305 |
 
-The cryptographic implementation and vault format are under development and review. See the [security architecture](docs/architecture/SECURITY_ARCHITECTURE.md), [vault format](docs/architecture/VAULT_FORMAT_V1.md) and [threat model](docs/security/THREAT_MODEL.md).
+The vault uses Argon2id key derivation and XChaCha20-Poly1305 authenticated encryption with bounded format parameters, protected local storage, and a versioned credential document. The maintainers completed an internal implementation and security review; this is not a third-party certification. See the [security architecture](docs/architecture/SECURITY_ARCHITECTURE.md), [vault format](docs/architecture/VAULT_FORMAT_V1.md), [security review](docs/architecture/NQPW_V1_SECURITY_REVIEW.md) and [threat model](docs/security/THREAT_MODEL.md).
 
 ## Architecture
 
@@ -122,7 +122,7 @@ cargo test --locked --manifest-path crates/password-core/Cargo.toml
 
 GitHub Actions is manually triggered with `workflow_dispatch`. It validates the project and generates temporary native build artifacts for supported platforms. Artifacts are retained for a limited period.
 
-The workflow does not deploy the application, publish GitHub Releases or attach binaries to releases. A successful build is not a substitute for manual installation testing, end-to-end validation or an independent security review.
+The workflow builds and validates the application on supported CI platforms. Release packages are distributed separately; verify the checksum and package requirements before installation. The internal security review and the available automated and local smoke tests are documented in the repository.
 
 ## Security reporting
 

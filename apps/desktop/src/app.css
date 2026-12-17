@@ -280,3 +280,27 @@ body.dark .strength-guidance{background:var(--surface-2);border-color:var(--line
 .credential-insights{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
 .credential-insights strong{font-weight:650;color:var(--text);background:var(--surface)}
 @media(max-width:620px){.credential-insight-summary{align-items:flex-start;flex-direction:column}.credential-insight-counts{justify-content:flex-start}}
+
+
+/* Keyboard-first navigation: expose a skip link only when it receives focus. */
+.skip-link {
+  position: fixed;
+  z-index: 1000;
+  top: 12px;
+  left: 12px;
+  transform: translateY(calc(-100% - 20px));
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 4px 18px #0002;
+}
+.skip-link:focus, .skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}

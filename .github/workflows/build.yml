@@ -31,6 +31,10 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
 
+      - name: Validate localization and accessibility contracts
+        working-directory: apps/desktop
+        run: npm run test:ui
+
       - name: Check production dependency advisories
         working-directory: apps/desktop
         run: npm audit --omit=dev --audit-level=high
@@ -189,6 +193,45 @@ jobs:
       - name: Build native installer
         working-directory: apps/desktop
         run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+
+      - name: Inspect Linux installer packages
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          dpkg-deb --info target/${{ matrix.target }}/release/bundle/deb/*.deb
+          appimage="$(find target/${{ matrix.target }}/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -print -quit)"
+          test -n "$appimage"
+          chmod +x "$appimage"
+          "$appimage" --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+          rm -rf squashfs-root
+
+      - name: Inspect Windows installer packages
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem "target/${{ matrix.target }}/release/bundle/msi" -Filter *.msi
+          $nsis = Get-ChildItem "target/${{ matrix.target }}/release/bundle/nsis" -Filter *.exe
+          if (-not $msi -or -not $nsis) { throw "Expected MSI and NSIS installers were not generated." }
+          foreach ($artifact in @($msi) + @($nsis)) {
+            if ($artifact.Length -lt 1MB) { throw "Installer is unexpectedly small: $($artifact.Name)" }
+            Write-Host "$($artifact.Name): $($artifact.Length) bytes"
+          }
+
+      - name: Inspect macOS disk image and app bundle
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
+        run: |
+          dmg="$(find target/${{ matrix.target }}/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -n "$dmg"
+          mount_point="$RUNNER_TEMP/nexus-q-password-dmg"
+          mkdir -p "$mount_point"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+          app_path="$(find "$mount_point" -maxdepth 2 -name '*.app' -print -quit)"
+          test -n "$app_path"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist"
+          hdiutil detach "$mount_point" -quiet
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4

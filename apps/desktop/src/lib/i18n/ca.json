@@ -23,8 +23,6 @@
   "Store, organize, search, and manage your credentials in an encrypted local vault.": "Desa, organitza, cerca i gestiona les credencials en un magatzem local xifrat.",
   "Password generator": "Generador de contrasenyes",
   "Create strong, cryptographically random passwords with configurable rules.": "Crea contrasenyes segures i criptogràficament aleatòries amb regles configurables.",
-  "Development build": "Versió de desenvolupament",
-  "The security architecture and application shell are being established. Do not store real credentials in this development version.": "L'arquitectura de seguretat i la interfície de l'aplicació estan en desenvolupament. No hi desis credencials reals en aquesta versió.",
   "YOUR LOCAL VAULT": "EL TEU MAGATZEM LOCAL",
   "Credentials, categories, tags and favorites are serialized as one versioned document and stored only inside the authenticated encrypted vault.": "Les credencials, categories, etiquetes i preferits es serialitzen en un document versionat i es desen només dins del magatzem xifrat autenticat.",
   "Checking vault status…": "Comprovant l'estat del magatzem…",
@@ -197,5 +195,11 @@
   "This password is already used in this vault.": "Aquesta contrasenya ja s'utilitza en aquesta caixa forta.",
   "Not set": "No establerta",
   "weak credentials": "credencials amb contrasenyes febles",
-  "credentials with reused passwords": "credencials amb contrasenyes reutilitzades"
+  "credentials with reused passwords": "credencials amb contrasenyes reutilitzades",
+  "Skip to main content": "Ves al contingut principal",
+  "Show password for": "Mostra la contrasenya de",
+  "Hide password for": "Amaga la contrasenya de",
+  "Open website in a new tab": "Obre el lloc web en una pestanya nova",
+  "Ready for personal use": "Preparada per a ús personal",
+  "Your encrypted vault stays on this device. Keep your master password safe: it cannot be recovered if lost.": "La teva caixa forta xifrada es manté en aquest dispositiu. Guarda bé la contrasenya mestra: no es pot recuperar si la perds."
 }

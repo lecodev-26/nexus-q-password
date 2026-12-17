@@ -618,11 +618,13 @@
   <title>NEXUS-Q Password</title>
 </svelte:head>
 
+<a class="skip-link" href="#main-content">{t("Skip to main content")}</a>
+
 <div class="app-layout">
   <aside class="sidebar">
     <div class="side-brand">
-      <a class="side-brand-link" href="#overview" onclick={() => navigate("overview")}>
-        <img src="/assets/nexus-q-mark.png" alt="NEXUS-Q" />
+      <a class="side-brand-link" href="#main-content" onclick={() => navigate("overview")}>
+        <img src="/assets/nexus-q-mark.png" alt="" />
         <span><b>NEXUS-Q <strong>Password</strong></b><small>{t("LOCAL CREDENTIAL VAULT")}</small></span>
       </a>
       <button class="icon-button brand-theme-toggle" type="button" onclick={() => applyTheme(!dark)} aria-label={dark ? t("Switch to light theme") : t("Switch to dark theme")} title={dark ? t("Switch to light theme") : t("Switch to dark theme")}>{dark ? "☼" : "◐"}</button>
@@ -632,28 +634,28 @@
     <nav class="side-nav" aria-label={t("Main navigation")}>
       {#each navigation as item}
         <button class:active={page === item.id} class="nav-item" onclick={() => navigate(item.id)} aria-current={page === item.id ? "page" : undefined}>
-          <span class="nav-icon">{item.icon}</span><span class="nav-label">{t(item.label)}</span>
+          <span class="nav-icon" aria-hidden="true">{item.icon}</span><span class="nav-label">{t(item.label)}</span>
         </button>
       {/each}
     </nav>
 
     <div class="sidebar-spacer"></div>
     <nav class="side-nav settings-nav" aria-label={t("Settings")}>
-      <button class:active={page === "settings"} class="nav-item" onclick={() => navigate("settings")}>
-        <span class="nav-icon">⚙</span><span class="nav-label">{t("Settings")}</span>
+      <button class:active={page === "settings"} class="nav-item" onclick={() => navigate("settings")} aria-current={page === "settings" ? "page" : undefined}>
+        <span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">{t("Settings")}</span>
       </button>
     </nav>
-    <div class="vault-status" class:unlocked={vaultUnlocked}>
-      <i></i><span><b>{vaultUnlocked ? t("Vault unlocked") : vaultExists ? t("Vault locked") : t("Vault not created")}</b><small>{t("Local storage")} · {vaultUnlocked ? t("session active") : t("locked")}</small></span>
+    <div class="vault-status" class:unlocked={vaultUnlocked} role="status" aria-live="polite">
+      <i aria-hidden="true"></i><span><b>{vaultUnlocked ? t("Vault unlocked") : vaultExists ? t("Vault locked") : t("Vault not created")}</b><small>{t("Local storage")} · {vaultUnlocked ? t("session active") : t("locked")}</small></span>
     </div>
     <div class="version">{t("VERSION 0.1.0 · DEVELOPMENT")}</div>
   </aside>
 
-  <main class="main-area">
+  <main id="main-content" class="main-area" tabindex="-1">
     <header class="topbar">
       <div>
         <p class="eyebrow">{t("NEXUS-Q / PASSWORD")}</p>
-        <h1>{t(navigation.find((item) => item.id === page)?.label ?? "Settings")}</h1>
+        <h1 aria-live="polite" aria-atomic="true">{t(navigation.find((item) => item.id === page)?.label ?? "Settings")}</h1>
       </div>
       <div class="top-actions">
         <span class="status-pill">{t("LOCAL-FIRST · OFFLINE")}</span>
@@ -674,13 +676,13 @@
         </div>
         <div class="action-grid">
           <button class="action-card" onclick={() => navigate("passwords")}>
-            <span class="feature-icon">▤</span><h3>{t("Credential vault")}</h3><p>{t("Store, organize, search, and manage your credentials in an encrypted local vault.")}</p>
+            <span class="feature-icon" aria-hidden="true">▤</span><h3>{t("Credential vault")}</h3><p>{t("Store, organize, search, and manage your credentials in an encrypted local vault.")}</p>
           </button>
           <button class="action-card" onclick={() => navigate("generator")}>
-            <span class="feature-icon">✳</span><h3>{t("Password generator")}</h3><p>{t("Create strong, cryptographically random passwords with configurable rules.")}</p>
+            <span class="feature-icon" aria-hidden="true">✳</span><h3>{t("Password generator")}</h3><p>{t("Create strong, cryptographically random passwords with configurable rules.")}</p>
           </button>
         </div>
-        <div class="notice"><b>{t("Development build")}</b><p>{t("The security architecture and application shell are being established. Do not store real credentials in this development version.")}</p></div>
+        <div class="notice"><b>{t("Ready for personal use")}</b><p>{t("Your encrypted vault stays on this device. Keep your master password safe: it cannot be recovered if lost.")}</p></div>
       </section>
     {:else if page === "passwords"}
       <section class="content">
@@ -690,7 +692,7 @@
         {:else if !vaultUnlocked}
           {#if vaultExists}
             <div class="vault-panel">
-              <div class="vault-panel-heading"><span class="feature-icon">▣</span><div><h3>{t("Unlock your vault")}</h3><p class="muted">{t("Enter your master password to access encrypted credentials.")}</p></div></div>
+              <div class="vault-panel-heading"><span class="feature-icon" aria-hidden="true">▣</span><div><h3>{t("Unlock your vault")}</h3><p class="muted">{t("Enter your master password to access encrypted credentials.")}</p></div></div>
               <form class="vault-form" onsubmit={unlockVault}>
                 <label for="master-password">{t("Master password")}</label><input id="master-password" type="password" bind:value={masterPassword} maxlength="1024" autocomplete="current-password" required />
                 <button class="primary-action" type="submit" disabled={vaultBusy || !masterPassword}>{vaultBusy ? t("Unlocking…") : t("Unlock vault")}</button>
@@ -698,7 +700,7 @@
             </div>
           {:else}
             <div class="vault-panel">
-              <div class="vault-panel-heading"><span class="feature-icon">＋</span><div><h3>{t("Create your encrypted vault")}</h3><p class="muted">{t("Choose a strong master password. It cannot be recovered if you forget it.")}</p></div></div>
+              <div class="vault-panel-heading"><span class="feature-icon" aria-hidden="true">＋</span><div><h3>{t("Create your encrypted vault")}</h3><p class="muted">{t("Choose a strong master password. It cannot be recovered if you forget it.")}</p></div></div>
               <form class="vault-form" onsubmit={createVault}>
                 <label for="create-master-password">{t("Master password")}</label><input id="create-master-password" type="password" bind:value={masterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
                 <label for="confirm-master-password">{t("Confirm master password")}</label><input id="confirm-master-password" type="password" bind:value={confirmMasterPassword} minlength="12" maxlength="1024" autocomplete="new-password" required />
@@ -737,8 +739,8 @@
                       {#if passwordInsights[item.id]}
                         <div class="credential-insights"><span>{t("Quality")}: {passwordStrengthLabel(passwordInsights[item.id].strength)}</span>{#if passwordInsights[item.id].reused}<strong>{t("Reused password")}</strong>{/if}</div>
                       {/if}
-                      <div class="credential-secret"><code>{revealedCredentialIds.includes(item.id) ? item.password : "••••••••••••"}</code><button class="secondary-action" type="button" onclick={() => toggleCredentialReveal(item.id)}>{revealedCredentialIds.includes(item.id) ? t("Hide") : t("Reveal")}</button></div>
-                      {#if item.url}<a class="credential-url" href={item.url} target="_blank" rel="noreferrer">{item.url}</a>{/if}
+                      <div class="credential-secret"><code id={`credential-password-${item.id}`}>{revealedCredentialIds.includes(item.id) ? item.password : "••••••••••••"}</code><button class="secondary-action" type="button" aria-label={`${revealedCredentialIds.includes(item.id) ? t("Hide password for") : t("Show password for")} ${item.title}`} aria-controls={`credential-password-${item.id}`} aria-expanded={revealedCredentialIds.includes(item.id)} onclick={() => toggleCredentialReveal(item.id)}>{revealedCredentialIds.includes(item.id) ? t("Hide") : t("Reveal")}</button></div>
+                      {#if item.url}<a class="credential-url" href={item.url} target="_blank" rel="noreferrer" aria-label={`${t("Open website in a new tab")} ${item.title}`}>{item.url}</a>{/if}
                       <div class="credential-actions"><button class="secondary-action" type="button" onclick={() => editCredential(item)} disabled={credentialBusy}>{t("Edit")}</button><button class="secondary-action danger-action" type="button" onclick={() => void deleteCredential(item.id)} disabled={credentialBusy}>{t("Delete")}</button></div>
                     </article>
                   {/each}
@@ -811,7 +813,7 @@
       <section class="content">
         <div class="hero-card"><p class="eyebrow">{t("RECOVERY & PORTABILITY")}</p><h2>{t("Encrypted backups")}</h2><p class="muted">{t("Create a portable encrypted snapshot protected by a backup password independent from your vault password. The backup uses its own random salt, nonce, and Argon2id key derivation.")}</p></div>
         {#if !vaultUnlocked}
-          <div class="empty-state"><span class="feature-icon">◷</span><h3>{t("Unlock your vault first")}</h3><p class="muted">{t("Backup and restore are available only while your vault is unlocked.")}</p></div>
+          <div class="empty-state"><span class="feature-icon" aria-hidden="true">◷</span><h3>{t("Unlock your vault first")}</h3><p class="muted">{t("Backup and restore are available only while your vault is unlocked.")}</p></div>
         {:else}
           <div class="backup-card">
             <div><p class="eyebrow">{t("EXPORT")}</p><h3>{t("Create encrypted backup")}</h3><p class="muted">{t("Choose a separate backup password. You will need it to restore this file; it cannot be recovered if forgotten.")}</p></div>

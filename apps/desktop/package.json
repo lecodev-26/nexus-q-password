@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1421 --strictPort",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "build": "npm run check && vite build"
+    "build": "npm run check && vite build",
+    "test:ui": "node --test scripts/ui-validation.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",

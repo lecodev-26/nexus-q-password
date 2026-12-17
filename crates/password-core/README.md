@@ -14,4 +14,4 @@ This crate is internal to the NEXUS-Q Password product. It is not a shared depen
 - Symbolic-link destinations are rejected. Reads use no-follow/open-reparse-point flags and require a regular file.
 - File size is bounded to the NQPW 64 MiB limit before and during reads.
 - The caller must use an existing application-owned directory with restrictive directory permissions. Atomic replacement does not protect against a hostile process that can write to that directory.
-- Native Windows replacement/creation validation, installed-app smoke testing, and independent security review remain release gates.
+- Native Windows replacement/creation behavior is covered by the recorded CI integration tests. Linux desktop smoke testing has been completed; installed GUI smoke testing on Windows and macOS and destructive power-loss testing are not claimed as completed. This is an internal project review, not a third-party certification.

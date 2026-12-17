@@ -19,6 +19,22 @@
 
 **Your credentials. Your control.**
 
+## Screenshots
+
+Explore the NEXUS-Q Password desktop interface. These screenshots show the current application, including its local vault setup, password generator, encrypted backups and settings.
+
+<p align="center">
+  <img src="assets/screenshots/overview.png" alt="NEXUS-Q Password overview" width="48%">
+  <img src="assets/screenshots/encrypted-vault-setup.png" alt="Create an encrypted local vault" width="48%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/password-generator.png" alt="Cryptographically secure password generator" width="48%">
+  <img src="assets/screenshots/encrypted-backups.png" alt="Encrypted backup screen" width="48%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/settings.png" alt="Application settings and automatic lock preferences" width="48%">
+</p>
+
 NEXUS-Q Password is an independent, local-first desktop password manager designed to generate strong passwords and manage credentials in a locally encrypted vault. It is built with **Rust, Tauri 2, Svelte 5, TypeScript and Vite**.
 
 > **Release status:** NEXUS-Q Password `0.1.0` is ready for personal use as a local-first desktop password manager. Its vault is encrypted on disk and stays on this device. Keep your master password safe: it cannot be recovered if lost.

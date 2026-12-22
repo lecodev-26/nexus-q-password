@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/nexus-q-password-wordmark.png" alt="NEXUS-Q Password" width="560">
+  <img src="assets/branding/nexus-q-password-logo.png" alt="NEXUS-Q Password" width="180">
 </p>
 
 <p align="center">
